@@ -68,6 +68,7 @@ def finish(
         run.status = status
         run.error = error
         run.runtime_ms = 2400 if status == RunStatus.done else None
+        run.sowing_date = dt.date(2025, 9, 20) if status == RunStatus.done else None
         run.finished_at = dt.datetime(2026, 11, 24, 12, 0, tzinfo=dt.UTC)
 
 
@@ -196,6 +197,8 @@ def test_the_run_history_shows_at_most_20_jobs(
             season="2025/26",
             inputs_hash="z" * 64,
             status=RunStatus.done,
+            sowing_date=dt.date(2025, 9, 20),
+            runtime_ms=2400,
         )
         for _ in range(25)
     )

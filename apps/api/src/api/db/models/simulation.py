@@ -12,6 +12,7 @@ import uuid
 
 from sqlalchemy import (
     ARRAY,
+    CheckConstraint,
     Date,
     DateTime,
     Enum,
@@ -38,9 +39,24 @@ class RunStatus(str, enum.Enum):
 
 class SimulationRun(Base):
     __tablename__ = "simulation_runs"
-    # The worker takes the oldest queued run
     __table_args__ = (
+        # The worker takes the oldest queued run
         Index("ix_simulation_runs_status_created_at", "status", "created_at"),
+        # The status and the columns must agree, so a page never shows a done
+        # run without results or a failed run without a reason. Same rules in
+        # the migration that adds them (RUN_STATUS_CHECKS there).
+        CheckConstraint(
+            "status <> 'done' OR (sowing_date IS NOT NULL AND runtime_ms IS NOT NULL)",
+            name="ck_simulation_runs_done_has_results",
+        ),
+        CheckConstraint(
+            "status <> 'failed' OR error IS NOT NULL",
+            name="ck_simulation_runs_failed_has_error",
+        ),
+        CheckConstraint(
+            "status <> 'running' OR started_at IS NOT NULL",
+            name="ck_simulation_runs_running_has_start",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)

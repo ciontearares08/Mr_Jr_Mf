@@ -115,6 +115,7 @@ def add_run(
         status=status,
         sowing_date=SOWN if status == RunStatus.done else None,
         runtime_ms=2500,
+        error="The sim service did not answer" if status == RunStatus.failed else None,
         finished_at=dt.datetime(2026, 3, 15, 8, 0, tzinfo=dt.UTC),
     )
     if created_at:

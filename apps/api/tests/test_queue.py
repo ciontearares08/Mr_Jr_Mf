@@ -5,6 +5,7 @@ import datetime as dt
 import pytest
 from geoalchemy2 import WKTElement
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from api.db.models.field import Field
@@ -49,9 +50,21 @@ def finish_job(db: Session, field_id: int, status: RunStatus = RunStatus.done) -
     """Set every run of the field to done, and the last one to `status`."""
     runs = runs_of_field(db, field_id)
     for run in runs:
-        run.status = RunStatus.done
-    runs[-1].status = status
+        set_status(run, RunStatus.done)
+    set_status(runs[-1], status)
     db.flush()
+
+
+def set_status(run: SimulationRun, status: RunStatus) -> None:
+    """Give the run a status and the columns the status checks need."""
+    run.status = status
+    if status == RunStatus.done:
+        run.sowing_date = dt.date(2025, 10, 1)
+        run.runtime_ms = 2400
+    elif status == RunStatus.failed:
+        run.error = "The test failed this run"
+    elif status == RunStatus.running:
+        run.started_at = dt.datetime.now(dt.UTC)
 
 
 def test_queue_job_adds_one_queued_run_per_season(db: Session, field_id: int) -> None:
@@ -86,6 +99,36 @@ def test_a_job_with_a_failed_run_is_queued_again(db: Session, field_id: int) -> 
 
     assert job_id != first_job_id
     assert len(runs_of_field(db, field_id)) == 2 * len(SEASONS)
+
+
+@pytest.mark.parametrize("status", [RunStatus.queued, RunStatus.running])
+def test_a_job_that_is_not_finished_yet_is_not_queued_again(
+    db: Session, field_id: int, status: RunStatus
+) -> None:
+    first_job_id = queue_job(db, field_id, SEASONS, INPUTS)
+    runs = runs_of_field(db, field_id)
+    # The worker has taken the first run, the rest are still queued
+    set_status(runs[0], status)
+    db.flush()
+
+    job_id = queue_job(db, field_id, SEASONS, INPUTS)
+
+    assert job_id == first_job_id
+    assert len(runs_of_field(db, field_id)) == len(SEASONS)
+
+
+def test_a_job_with_a_failed_run_is_not_reused_while_its_other_runs_run(
+    db: Session, field_id: int
+) -> None:
+    first_job_id = queue_job(db, field_id, SEASONS, INPUTS)
+    runs = runs_of_field(db, field_id)
+    set_status(runs[0], RunStatus.failed)
+    set_status(runs[1], RunStatus.running)
+    db.flush()
+
+    job_id = queue_job(db, field_id, SEASONS, INPUTS)
+
+    assert job_id != first_job_id
 
 
 def test_new_inputs_or_seasons_queue_a_new_job(db: Session, field_id: int) -> None:
@@ -158,3 +201,30 @@ def test_daily_rows_keep_the_soil_layers_and_go_with_the_field(
         == []
     )
     assert runs_of_field(db, field_id) == []
+
+
+@pytest.mark.parametrize(
+    ("status", "columns"),
+    [
+        pytest.param(RunStatus.done, {"runtime_ms": 2400}, id="done, no sowing date"),
+        pytest.param(
+            RunStatus.done,
+            {"sowing_date": dt.date(2025, 10, 1)},
+            id="done, no run time",
+        ),
+        pytest.param(RunStatus.failed, {}, id="failed, no error"),
+        pytest.param(RunStatus.running, {}, id="running, no start"),
+    ],
+)
+def test_the_database_rejects_a_status_without_its_columns(
+    db: Session, field_id: int, status: RunStatus, columns: dict
+) -> None:
+    queue_job(db, field_id, SEASONS[:1], INPUTS)
+    [run] = runs_of_field(db, field_id)
+
+    # A savepoint, so the rest of the test transaction stays usable
+    with pytest.raises(IntegrityError, match="ck_simulation_runs_"), db.begin_nested():
+        run.status = status
+        for name, value in columns.items():
+            setattr(run, name, value)
+        db.flush()

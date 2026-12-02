@@ -34,7 +34,7 @@ def no_other_jobs(db: Session) -> None:
     db.execute(
         update(SimulationRun)
         .where(SimulationRun.status.in_([RunStatus.queued, RunStatus.running]))
-        .values(status=RunStatus.failed)
+        .values(status=RunStatus.failed, error="Failed by the test setup")
     )
 
 
