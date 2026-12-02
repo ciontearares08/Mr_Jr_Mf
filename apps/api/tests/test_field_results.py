@@ -479,3 +479,54 @@ def test_a_metric_without_data_is_null_and_not_zero(
 
     assert paw["value"] is None
     assert paw["unit"] == "mm"
+
+
+def later(hours: int) -> dt.datetime:
+    """A creation time after the first job that POST /fields queued."""
+    return dt.datetime.now(dt.UTC) + dt.timedelta(hours=hours)
+
+
+def test_no_pending_job_when_the_newest_job_is_shown(
+    client: TestClient, db: Session, field_id: int, owner: dict[str, str]
+) -> None:
+    add_run(db, field_id, uuid.uuid4(), created_at=later(1))
+
+    data = overview(client, field_id, owner)
+    timeline = client.get(f"/fields/{field_id}/timeline", headers=owner).json()
+
+    assert data["pending_job"] is None
+    assert timeline["pending_job"] is None
+
+
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [
+        (RunStatus.queued, None),
+        (RunStatus.failed, "The sim service did not answer"),
+    ],
+)
+def test_a_newer_job_is_pending_while_the_older_results_are_shown(
+    client: TestClient,
+    db: Session,
+    field_id: int,
+    owner: dict[str, str],
+    status: RunStatus,
+    error: str | None,
+) -> None:
+    add_run(db, field_id, uuid.uuid4(), created_at=later(1))
+    # The presenter moved the demo date, and a job for the new date was queued
+    new_date = dt.date(2026, 4, 1)
+    db.get(AppSetting, 1).demo_date = new_date
+    newer = uuid.uuid4()
+    add_run(db, field_id, newer, status=status, demo_date=new_date, created_at=later(2))
+
+    data = overview(client, field_id, owner)
+    timeline = client.get(f"/fields/{field_id}/timeline", headers=owner).json()
+
+    # The finished job for the old date is still shown, marked stale
+    assert data["stage"]["stale"] is True
+    for pending in (data["pending_job"], timeline["pending_job"]):
+        assert pending["id"] == str(newer)
+        assert pending["status"] == status.value
+        assert pending["error"] == error
+        assert pending["demo_date"] == "2026-04-01"

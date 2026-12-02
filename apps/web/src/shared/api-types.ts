@@ -717,6 +717,8 @@ export interface components {
             summary: components["schemas"]["HealthSummary"] | null;
             /** @description None until S6-37 */
             satellite: components["schemas"]["Satellite"] | null;
+            /** @description The field's newest job when it is newer than these results: poll it while it is queued or running, show its error when it failed. None when these results are from the newest job. */
+            pending_job?: components["schemas"]["PendingJob"] | null;
         };
         /** PasswordChange */
         PasswordChange: {
@@ -724,6 +726,36 @@ export interface components {
             current_password: string;
             /** New Password */
             new_password: string;
+        };
+        /**
+         * PendingJob
+         * @description A job of the field that is newer than the results a page shows.
+         *
+         *     queued or running: the page shows older results while it runs, so poll it.
+         *     failed: the newest run did not work, so the page keeps the older results.
+         */
+        PendingJob: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            status: components["schemas"]["JobStatus"];
+            /**
+             * Error
+             * @description Why the job failed, None unless failed
+             */
+            error: string | null;
+            /**
+             * Demo Date
+             * @description The demo date it runs for
+             */
+            demo_date: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /**
          * Rating
@@ -882,6 +914,8 @@ export interface components {
              * @description All stages in season order
              */
             stages: components["schemas"]["TimelineStage"][];
+            /** @description The field's newest job when it is newer than these results: poll it while it is queued or running, show its error when it failed. None when these results are from the newest job. */
+            pending_job?: components["schemas"]["PendingJob"] | null;
         };
         /** TimelineDay */
         TimelineDay: {

@@ -16,6 +16,7 @@ from api.auth.permissions import require_role
 from api.db.models.field import Field
 from api.db.models.field_member import FieldRole
 from api.db.models.weather_daily import WeatherDaily
+from api.jobs.status import demo_date_of, job_error, job_status, newest_job_runs
 from api.results import (
     RESULTS_VERSION,
     UNITS,
@@ -33,6 +34,7 @@ from api.results import (
 )
 from api.routers.auth import CurrentUser, DbSession
 from api.schemas.common import Stage
+from api.schemas.job import PendingJob
 from api.schemas.overview import (
     Alerts,
     FieldInfo,
@@ -75,6 +77,25 @@ def is_stale(job: FinishedJob, demo_date: dt.date) -> bool:
     if job.results_version != RESULTS_VERSION:
         return True
     return job.demo_date is not None and job.demo_date != demo_date
+
+
+def pending_job(db: DbSession, field_id: int, shown: FinishedJob) -> PendingJob | None:
+    """Return the field's newest job when it is not the job these results come from.
+
+    After the demo date moves (S5-33), the results are stale and a newer job is
+    queued. This tells the page which job to poll, or why it failed, so it does
+    not have to guess from `stale` alone.
+    """
+    runs = newest_job_runs(db, field_id)
+    if not runs or runs[0].job_id == shown.job_id:
+        return None
+    return PendingJob(
+        id=runs[0].job_id,
+        status=job_status(runs),
+        error=job_error(runs),
+        demo_date=demo_date_of(runs),
+        created_at=min(run.created_at for run in runs),
+    )
 
 
 def stage_model(stage: StageDef) -> Stage:
@@ -170,6 +191,7 @@ def field_overview(field_id: int, user: CurrentUser, db: DbSession) -> Overview:
         alerts=Alerts(updated_at=updated_at, stale=stale, items=[]),
         summary=None,
         satellite=None,
+        pending_job=pending_job(db, field_id, job),
     )
 
 
@@ -254,6 +276,7 @@ def field_timeline(field_id: int, user: CurrentUser, db: DbSession) -> Timeline:
         as_of=demo_date,
         field_id=field_id,
         stages=stages,
+        pending_job=pending_job(db, field_id, job),
     )
 
 
