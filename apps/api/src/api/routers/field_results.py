@@ -120,7 +120,7 @@ def field_overview(field_id: int, user: CurrentUser, db: DbSession) -> Overview:
     upcoming = [
         UpcomingStage(**stage_model(stage).model_dump(), date=date_range(dates))
         for stage, dates in starts.stages
-        if date_range(dates).median > demo_date
+        if stage != current and date_range(dates).median > demo_date
     ]
 
     series = [daily_series(job.days[run.id]) for run in job.runs]
