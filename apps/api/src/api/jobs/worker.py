@@ -312,12 +312,16 @@ def load_weather(db: Session, field: Field) -> None:
     and looks it up when field creation could not reach DMI.
     """
     if field.wind_station_id is None:
-        field.wind_station_id = wind_station_or_none(to_shape(field.geom))
-    if field.wind_station_id is None:
-        raise JobError(
-            "The field has no DMI wind station, because DMI did not answer. "
-            "The job can run again when DMI is back."
-        )
+        station = wind_station_or_none(to_shape(field.geom))
+        if station is None:
+            raise JobError(
+                "The field has no DMI wind station, because DMI did not answer. "
+                "The job can run again when DMI is back."
+            )
+        field.wind_station_id = station
+        # Keep the station even if the download fails, and do not hold the
+        # field row locked while DMI downloads
+        db.commit()
     try:
         saved = fetch_missing(db, field.cell_id, field.wind_station_id, WEATHER_UNTIL)
     except (*DMI_ERRORS, NoWeatherData) as error:
