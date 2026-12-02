@@ -335,7 +335,7 @@ def fail_runs(runs: Sequence[SimulationRun], message: str) -> None:
     for run in runs:
         run.status = RunStatus.failed
         run.error = message[:MAX_ERROR_LENGTH]
-        run.finished_at = func.now()
+        run.finished_at = func.clock_timestamp()
 
 
 # The loop
