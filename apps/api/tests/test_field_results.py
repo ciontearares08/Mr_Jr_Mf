@@ -530,3 +530,29 @@ def test_a_newer_job_is_pending_while_the_older_results_are_shown(
         assert pending["status"] == status.value
         assert pending["error"] == error
         assert pending["demo_date"] == "2026-04-01"
+
+
+def test_the_409_says_why_the_last_run_failed(
+    client: TestClient, db: Session, field_id: int, owner: dict[str, str]
+) -> None:
+    # Newer than the first job that POST /fields queued, which is still queued
+    add_run(db, field_id, uuid.uuid4(), status=RunStatus.failed, created_at=later(1))
+
+    for path in ("overview", "timeline", "timeline/details"):
+        response = client.get(f"/fields/{field_id}/{path}", headers=owner)
+
+        assert response.status_code == 409
+        detail = response.json()["detail"]
+        assert "no finished simulation" in detail
+        assert "The last run failed: The sim service did not answer." in detail
+        assert f"POST /fields/{field_id}/jobs" in detail
+
+
+def test_the_409_says_when_the_first_run_is_still_waiting(
+    client: TestClient, field_id: int, owner: dict[str, str]
+) -> None:
+    # Only the first job that POST /fields queued
+    response = client.get(f"/fields/{field_id}/overview", headers=owner)
+
+    assert response.status_code == 409
+    assert "Its first run is queued" in response.json()["detail"]

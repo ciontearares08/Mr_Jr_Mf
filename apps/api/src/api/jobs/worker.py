@@ -316,7 +316,7 @@ def load_weather(db: Session, field: Field) -> None:
         if station is None:
             raise JobError(
                 "The field has no DMI wind station, because DMI did not answer. "
-                "The job can run again when DMI is back."
+                "Start the simulation again when DMI is back."
             )
         field.wind_station_id = station
         # Keep the station even if the download fails, and do not hold the

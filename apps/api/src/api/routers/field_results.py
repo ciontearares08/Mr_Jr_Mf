@@ -34,7 +34,7 @@ from api.results import (
 )
 from api.routers.auth import CurrentUser, DbSession
 from api.schemas.common import Stage
-from api.schemas.job import PendingJob
+from api.schemas.job import JobStatus, PendingJob
 from api.schemas.overview import (
     Alerts,
     FieldInfo,
@@ -63,12 +63,27 @@ router = APIRouter(prefix="/fields", tags=["fields"])
 def finished_job_or_409(db: DbSession, field_id: int) -> FinishedJob:
     job = newest_finished_job(db, field_id)
     if job is None:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            "This field has no finished simulation yet. Try again when its first "
-            "run is done.",
-        )
+        raise HTTPException(status.HTTP_409_CONFLICT, no_results_yet(db, field_id))
     return job
+
+
+def no_results_yet(db: DbSession, field_id: int) -> str:
+    """Say why the field has no results yet, and what to do about it.
+
+    A failed job is not retried by itself, so the message says why it failed
+    and how to start it again (POST /fields/{id}/jobs).
+    """
+    runs = newest_job_runs(db, field_id)
+    message = "This field has no finished simulation yet."
+    if not runs:
+        return f"{message} Start one with POST /fields/{field_id}/jobs."
+    if job_status(runs) == JobStatus.failed:
+        reason = (job_error(runs) or "No reason was stored").rstrip(".")
+        return (
+            f"{message} The last run failed: {reason}. The owner can start it "
+            f"again with POST /fields/{field_id}/jobs."
+        )
+    return f"{message} Its first run is {job_status(runs)}. Try again in a moment."
 
 
 def is_stale(job: FinishedJob, demo_date: dt.date) -> bool:
