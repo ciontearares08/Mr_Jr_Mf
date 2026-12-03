@@ -169,6 +169,24 @@ class MemberResult(BaseModel):
     )
     daily: list[DailyRow] = Field(default_factory=list)
 
+    @model_validator(mode="after")
+    def status_matches_the_fields(self) -> Self:
+        """Keep the status and the other fields in agreement.
+
+        The API stores these values as they are, and its database rejects a
+        done run without a sowing date or a failed run without an error. So a
+        contradictory result fails here, next to the code that built it.
+        """
+        if self.status is MemberStatus.ok and (
+            self.error is not None or self.sowing_date is None
+        ):
+            raise ValueError("An ok member has a sowing date and no error")
+        if self.status is MemberStatus.failed and (
+            not self.error or self.sowing_date is not None or self.daily
+        ):
+            raise ValueError("A failed member has an error, no sowing date and no rows")
+        return self
+
 
 class SimulateResponse(BaseModel):
     members: list[MemberResult] = Field(description="In the same order as the request")

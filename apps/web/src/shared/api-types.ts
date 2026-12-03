@@ -824,7 +824,14 @@ export interface components {
                 number
             ][];
         };
-        /** Sowing */
+        /**
+         * Sowing
+         * @description The sowing card.
+         *
+         *     Three shapes are valid: sown on a date, planned on a date, or planned in a
+         *     window (with or without a predicted date). The fields table has the same
+         *     rule for the farmer's input (ck_fields_sowing_date_or_window).
+         */
         Sowing: {
             status: components["schemas"]["SowingStatus"];
             /**
