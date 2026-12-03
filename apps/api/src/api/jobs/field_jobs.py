@@ -45,7 +45,7 @@ def job_inputs(field: Field, demo_date: dt.date) -> dict[str, object]:
 def queue_field_job(db: Session, field: Field, demo_date: dt.date) -> uuid.UUID:
     """Queue a job for the field and return its id. Does not commit.
 
-    If a finished job has the same inputs, its id comes back and nothing is
-    queued (see api.jobs.queue).
+    If a queued, running or finished job has the same inputs, its id comes
+    back and nothing is queued (see api.jobs.queue).
     """
     return queue_job(db, field.id, [OBSERVED_SEASON], job_inputs(field, demo_date))

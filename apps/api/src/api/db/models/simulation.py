@@ -12,6 +12,7 @@ import uuid
 
 from sqlalchemy import (
     ARRAY,
+    CheckConstraint,
     Date,
     DateTime,
     Enum,
@@ -38,9 +39,24 @@ class RunStatus(str, enum.Enum):
 
 class SimulationRun(Base):
     __tablename__ = "simulation_runs"
-    # The worker takes the oldest queued run
     __table_args__ = (
+        # The worker takes the oldest queued run
         Index("ix_simulation_runs_status_created_at", "status", "created_at"),
+        # The status and the columns must agree, so a page never shows a done
+        # run without results or a failed run without a reason. Same rules in
+        # the migration that adds them (RUN_STATUS_CHECKS there).
+        CheckConstraint(
+            "status <> 'done' OR (sowing_date IS NOT NULL AND runtime_ms IS NOT NULL)",
+            name="ck_simulation_runs_done_has_results",
+        ),
+        CheckConstraint(
+            "status <> 'failed' OR error IS NOT NULL",
+            name="ck_simulation_runs_failed_has_error",
+        ),
+        CheckConstraint(
+            "status <> 'running' OR started_at IS NOT NULL",
+            name="ck_simulation_runs_running_has_start",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -50,8 +66,8 @@ class SimulationRun(Base):
     )
     # The past weather season after the demo date, for example "2018/19".
     season: Mapped[str] = mapped_column(String(7))
-    # A hash of everything the job depends on, so a finished job with the same
-    # inputs is not run again (see api.jobs.queue).
+    # A hash of everything the job depends on, so a queued, running or finished
+    # job with the same inputs is not run again (see api.jobs.queue).
     inputs_hash: Mapped[str] = mapped_column(String(64))
     # The inputs that queue_job got, as JSON. The worker reads the sowing date
     # or window from here, and the run history shows the demo date.
