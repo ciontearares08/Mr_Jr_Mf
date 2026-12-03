@@ -12,11 +12,13 @@ export default function ThemeToggle() {
 
   // The theme lives in three places: the "dark" class, localStorage and this
   // state. Another tab that changes it only writes localStorage, so follow the
-  // storage event to keep this tab in step.
+  // storage event to keep this tab in step. Use the same rule as index.html:
+  // dark unless "light" is stored, so a removed key (newValue null) or a
+  // cleared storage (key null) gives dark, as a reload would.
   useEffect(() => {
     function followOtherTab(event: StorageEvent) {
-      if (event.key !== "theme") return;
-      const nextIsDark = event.newValue === "dark";
+      if (event.key !== "theme" && event.key !== null) return;
+      const nextIsDark = event.newValue !== "light";
       document.documentElement.classList.toggle("dark", nextIsDark);
       setIsDark(nextIsDark);
     }
