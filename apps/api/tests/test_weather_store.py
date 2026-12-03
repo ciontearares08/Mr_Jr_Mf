@@ -347,6 +347,32 @@ def test_fetch_missing_does_not_download_a_day_dmi_never_has_again(
     assert missing_days(db, CELL, HISTORY_START, D(2020, 1, 31)) == [D(2017, 6, 15)]
 
 
+def test_fetch_missing_asks_for_a_marked_day_again_after_a_while(
+    db: Session, fake_dmi: FakeDmi
+) -> None:
+    save_complete_days(db, HISTORY_START, D(2017, 6, 14))
+    save_complete_days(db, D(2017, 6, 16), D(2020, 1, 31))
+    fake_dmi.never_has = {D(2017, 6, 15)}
+    fetch_missing(db, CELL, STATION, D(2020, 1, 31))
+
+    # DMI has the day after all, and the mark is older than DMI_RECHECK_AFTER
+    fake_dmi.never_has = set()
+    row = stored(db, D(2017, 6, 15))
+    assert row is not None
+    row.fetched_at = (
+        dt.datetime.now(dt.UTC) - store.DMI_RECHECK_AFTER - dt.timedelta(days=1)
+    )
+    db.flush()
+    fetch_missing(db, CELL, STATION, D(2020, 1, 31))
+
+    assert fake_dmi.requests == [
+        (D(2017, 6, 14), D(2020, 1, 31)),
+        (D(2017, 6, 14), D(2020, 1, 31)),
+    ]
+    db.expire_all()
+    assert missing_days(db, CELL, HISTORY_START, D(2020, 1, 31)) == []
+
+
 def test_fetch_missing_only_marks_days_that_dmi_had_time_to_calculate(
     db: Session, fake_dmi: FakeDmi, yesterday: dt.date
 ) -> None:
