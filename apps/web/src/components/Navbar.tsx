@@ -15,19 +15,13 @@ export default function Navbar() {
           <Link to="/fieldmap" className={buttonVariants({ variant: "ghost" })}>
             Field Map
           </Link>
-        <Link to="/help" className={buttonVariants({ variant: "ghost" })}>
+          <Link to="/help" className={buttonVariants({ variant: "ghost" })}>
             Help
           </Link>
           <Link to="/start" className={buttonVariants({ variant: "ghost" })}>
             Start Page
           </Link>
 
-          <Link
-            to="/dashboard"
-            className={buttonVariants({ variant: "ghost" })}
-          >
-            Dashboard
-          </Link>
           <Link to="/login" className={buttonVariants({ variant: "ghost" })}>
             Login
           </Link>

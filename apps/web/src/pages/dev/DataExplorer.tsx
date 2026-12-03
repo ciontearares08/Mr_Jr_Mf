@@ -15,6 +15,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Alert, AlertTitle } from "@/components/ui/alert";
 import { Spinner } from "@/components/ui/spinner";
+import type { Load } from "@/shared/load";
 
 import {
   Card,
@@ -58,13 +59,14 @@ interface CsvRow {
 }
 
 const ROWS_PER_PAGE_OPTIONS = [10, 25, 50];
+// The same empty array on every render, so useMemo does not recompute
+const NO_ROWS: CsvRow[] = [];
 const PREVIEW_ROWS = 50;
 const CSV_URL = "/assets/zealand_cleaned.csv";
 
 export default function DataExplorer() {
-  const [data, setData] = useState<CsvRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [load, setLoad] = useState<Load<CsvRow[]>>({ status: "loading" });
+  const data = load.status === "ready" ? load.data : NO_ROWS;
 
   // Pagination states
   const [page, setPage] = useState(0);
@@ -111,15 +113,15 @@ export default function DataExplorer() {
           };
         });
 
-        setData(parsedData);
+        setLoad({ status: "ready", data: parsedData });
       } catch (error) {
-        setError(
-          error instanceof Error
-            ? error.message
-            : "Failed to load the CSV file",
-        );
-      } finally {
-        setLoading(false);
+        setLoad({
+          status: "error",
+          message:
+            error instanceof Error
+              ? error.message
+              : "Failed to load the CSV file",
+        });
       }
     };
 
@@ -186,18 +188,18 @@ export default function DataExplorer() {
       ? Math.max(...data.map((row) => Number(row.wheat_lai) || 0))
       : 0;
 
-  if (loading) {
+  if (load.status === "loading") {
     return (
       <div className="flex min-h-50 items-center justify-center">
         <Spinner className="size-8 text-primary" />
       </div>
     );
   }
-  if (error) {
+  if (load.status === "error") {
     return (
       <Alert variant="destructive">
         <CircleAlert />
-        <AlertTitle>Could not load the dataset: {error}</AlertTitle>
+        <AlertTitle>Could not load the dataset: {load.message}</AlertTitle>
       </Alert>
     );
   }
