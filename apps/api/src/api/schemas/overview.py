@@ -1,7 +1,8 @@
 import datetime
 from enum import StrEnum
+from typing import Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from api.schemas.common import (
     DateRange,
@@ -11,6 +12,7 @@ from api.schemas.common import (
     SourceInfo,
     Stage,
 )
+from api.schemas.job import PendingJob
 
 
 class SowingStatus(StrEnum):
@@ -19,12 +21,33 @@ class SowingStatus(StrEnum):
 
 
 class Sowing(BaseModel):
+    """The sowing card.
+
+    Three shapes are valid: sown on a date, planned on a date, or planned in a
+    window (with or without a predicted date). The fields table has the same
+    rule for the farmer's input (ck_fields_sowing_date_or_window).
+    """
+
     status: SowingStatus
     date: datetime.date | None = Field(
         description="Actual sowing date when sown, otherwise the predicted date"
     )
     window_start: datetime.date | None
     window_end: datetime.date | None
+
+    @model_validator(mode="after")
+    def date_or_window(self) -> Self:
+        if (self.window_start is None) != (self.window_end is None):
+            raise ValueError("A sowing window has both a start and an end")
+        if self.status is SowingStatus.sown and self.date is None:
+            raise ValueError("A sown field has a sowing date")
+        if (
+            self.status is SowingStatus.planned
+            and self.date is None
+            and self.window_start is None
+        ):
+            raise ValueError("A planned sowing has a date or a window")
+        return self
 
 
 class FieldInfo(BaseModel):
@@ -47,9 +70,11 @@ class StageInfo(SourceInfo):
 
 
 class Metric(SourceInfo):
-    value: FloatRange
+    value: FloatRange | None = Field(description="None when no run has a value")
     unit: str
-    rating: Rating
+    rating: Rating | None = Field(
+        description="None until the rating scales exist (S4-37)"
+    )
 
 
 class Metrics(BaseModel):
@@ -71,13 +96,15 @@ class WeatherCondition(StrEnum):
 
 class Weather(SourceInfo):
     date: datetime.date
-    condition: WeatherCondition
+    condition: WeatherCondition | None = Field(
+        description="None when the data cannot tell, DMI's daily grid has no clouds"
+    )
     temp_c: float
     temp_min_c: float
     temp_max_c: float
     rain_mm: float
-    wind_ms: float
-    humidity_pct: float
+    wind_ms: float | None = Field(description="None when DMI has no value")
+    humidity_pct: float | None = Field(description="None when DMI has no value")
 
 
 class AlertRule(StrEnum):
@@ -155,7 +182,19 @@ class Overview(BaseModel):
     field: FieldInfo
     stage: StageInfo
     metrics: Metrics
-    weather: Weather
+    weather: Weather | None = Field(
+        description="None when no weather is stored for as_of"
+    )
     alerts: Alerts
-    summary: HealthSummary
-    satellite: Satellite
+    summary: HealthSummary | None = Field(
+        description="None until the health summary exists (S9-05)"
+    )
+    satellite: Satellite | None = Field(description="None until S6-37")
+    pending_job: PendingJob | None = Field(
+        default=None,
+        description=(
+            "The field's newest job when it is newer than these results: poll it "
+            "while it is queued or running, show its error when it failed. None "
+            "when these results are from the newest job."
+        ),
+    )

@@ -4,7 +4,6 @@ import MainLayout from "./components/MainLayout";
 import Landing from "./pages/Landing";
 import Login from "./pages/Login";
 import Help from "./pages/Help";
-import Dashboard from "./components/Dashboard";
 import EmptyStart from "./pages/EmptyStart";
 import { Spinner } from "@/components/ui/spinner";
 import FieldMap from "./components/map/FieldMap";
@@ -19,7 +18,6 @@ import {
 } from "./pages/fields/FieldExport";
 
 const DataExplorer = lazy(() => import("./pages/dev/DataExplorer"));
-// 3. The Main App component wrapping your Dashboard in React Router
 export default function App() {
   return (
     <BrowserRouter>
@@ -27,7 +25,6 @@ export default function App() {
         {/* MainLayout supplies the Navbar (Header) and Footer */}
         <Route element={<MainLayout />}>
           <Route path="/" element={<Landing />} />
-          <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/login" element={<Login />} />
           <Route path="/start" element={<EmptyStart />} />
           <Route
