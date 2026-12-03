@@ -17,7 +17,13 @@ from api.db.models.field import Field
 from api.db.models.field_member import FieldRole
 from api.db.models.weather_daily import WeatherDaily
 from api.jobs.field_jobs import current_inputs_hash
-from api.jobs.status import current_job_runs, demo_date_of, job_error, job_status
+from api.jobs.status import (
+    current_job_runs,
+    demo_date_of,
+    job_error,
+    job_status,
+    newest_job_runs,
+)
 from api.results import (
     RESULTS_VERSION,
     UNITS,
@@ -85,7 +91,7 @@ def no_results_yet(db: DbSession, field_id: int) -> str:
             f"{message} The last run failed: {reason}. The owner can start it "
             f"again with POST /fields/{field_id}/jobs."
         )
-    return f"{message} Its first run is {job_status(runs)}. Try again in a moment."
+    return f"{message} The newest run is {job_status(runs)}. Try again in a moment."
 
 
 def is_stale(job: FinishedJob, demo_date: dt.date) -> bool:

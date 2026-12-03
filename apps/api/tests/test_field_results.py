@@ -616,11 +616,11 @@ def test_the_409_says_why_the_last_run_failed(
         assert f"POST /fields/{field_id}/jobs" in detail
 
 
-def test_the_409_says_when_the_first_run_is_still_waiting(
+def test_the_409_says_when_the_newest_run_is_still_waiting(
     client: TestClient, field_id: int, owner: dict[str, str]
 ) -> None:
     # Only the first job that POST /fields queued
     response = client.get(f"/fields/{field_id}/overview", headers=owner)
 
     assert response.status_code == 409
-    assert "Its first run is queued" in response.json()["detail"]
+    assert "The newest run is queued" in response.json()["detail"]
