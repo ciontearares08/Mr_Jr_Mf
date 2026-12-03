@@ -13,8 +13,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from api.db.models.app_setting import AppSetting
+from api.db.models.field import Field
 from api.db.models.simulation import RunStatus, SimulationDaily, SimulationRun
 from api.db.models.weather_daily import WeatherDaily
+from api.jobs.field_jobs import current_inputs_hash
 from api.results import RESULTS_VERSION, ROOT_ZONE_LAYERS, daily_series, stage_dates
 
 SQUARE = [
@@ -104,13 +106,18 @@ def add_run(
     demo_date: dt.date = DEMO_DATE,
     created_at: dt.datetime | None = None,
     results_version: int = RESULTS_VERSION,
+    inputs_hash: str = "x" * 64,
 ) -> SimulationRun:
-    """Add one finished run. shift_days moves every stage after 1 March later."""
+    """Add one finished run. shift_days moves every stage after 1 March later.
+
+    The default inputs_hash matches no real inputs. Pass hash_for(...) for a
+    job that the field's current inputs would reuse.
+    """
     run = SimulationRun(
         job_id=job_id,
         field_id=field_id,
         season=season,
-        inputs_hash="x" * 64,
+        inputs_hash=inputs_hash,
         inputs={"demo_date": demo_date.isoformat(), "results_version": results_version},
         status=status,
         sowing_date=SOWN if status == RunStatus.done else None,
@@ -390,6 +397,48 @@ def test_the_newest_finished_job_is_used(
     assert data["metrics"]["predicted_yield"]["value"]["median"] == 5000.0
 
 
+@pytest.mark.parametrize("newer_status", [RunStatus.queued, RunStatus.done])
+def test_the_job_for_the_demo_date_is_shown_after_the_date_moves_back(
+    client: TestClient,
+    db: Session,
+    field_id: int,
+    owner: dict[str, str],
+    newer_status: RunStatus,
+) -> None:
+    # Job A finished for the demo date
+    add_run(
+        db,
+        field_id,
+        uuid.uuid4(),
+        final_yield=5000,
+        inputs_hash=hash_for(db, field_id, DEMO_DATE),
+        created_at=later(1),
+    )
+    # The demo date moved on, and job B was queued for the new date
+    new_date = dt.date(2026, 4, 1)
+    add_run(
+        db,
+        field_id,
+        uuid.uuid4(),
+        status=newer_status,
+        demo_date=new_date,
+        inputs_hash=hash_for(db, field_id, new_date),
+        created_at=later(2),
+    )
+    # The demo date moved back, so queue_job reuses job A. The setting is
+    # still DEMO_DATE here.
+
+    data = overview(client, field_id, owner)
+    timeline = client.get(f"/fields/{field_id}/timeline", headers=owner).json()
+
+    # Job A is shown and is not stale, even though job B is newer
+    assert data["metrics"]["predicted_yield"]["value"]["median"] == 5000.0
+    assert data["stage"]["stale"] is False
+    assert data["pending_job"] is None
+    assert timeline["stale"] is False
+    assert timeline["pending_job"] is None
+
+
 def test_no_finished_job_gives_409(
     client: TestClient, db: Session, field_id: int, owner: dict[str, str]
 ) -> None:
@@ -486,10 +535,21 @@ def later(hours: int) -> dt.datetime:
     return dt.datetime.now(dt.UTC) + dt.timedelta(hours=hours)
 
 
+def hash_for(db: Session, field_id: int, demo_date: dt.date) -> str:
+    """The inputs_hash of a job queued for the field on this demo date."""
+    return current_inputs_hash(db.get(Field, field_id), demo_date)
+
+
 def test_no_pending_job_when_the_newest_job_is_shown(
     client: TestClient, db: Session, field_id: int, owner: dict[str, str]
 ) -> None:
-    add_run(db, field_id, uuid.uuid4(), created_at=later(1))
+    add_run(
+        db,
+        field_id,
+        uuid.uuid4(),
+        inputs_hash=hash_for(db, field_id, DEMO_DATE),
+        created_at=later(1),
+    )
 
     data = overview(client, field_id, owner)
     timeline = client.get(f"/fields/{field_id}/timeline", headers=owner).json()
@@ -518,7 +578,15 @@ def test_a_newer_job_is_pending_while_the_older_results_are_shown(
     new_date = dt.date(2026, 4, 1)
     db.get(AppSetting, 1).demo_date = new_date
     newer = uuid.uuid4()
-    add_run(db, field_id, newer, status=status, demo_date=new_date, created_at=later(2))
+    add_run(
+        db,
+        field_id,
+        newer,
+        status=status,
+        demo_date=new_date,
+        inputs_hash=hash_for(db, field_id, new_date),
+        created_at=later(2),
+    )
 
     data = overview(client, field_id, owner)
     timeline = client.get(f"/fields/{field_id}/timeline", headers=owner).json()
@@ -548,11 +616,11 @@ def test_the_409_says_why_the_last_run_failed(
         assert f"POST /fields/{field_id}/jobs" in detail
 
 
-def test_the_409_says_when_the_first_run_is_still_waiting(
+def test_the_409_says_when_the_newest_run_is_still_waiting(
     client: TestClient, field_id: int, owner: dict[str, str]
 ) -> None:
     # Only the first job that POST /fields queued
     response = client.get(f"/fields/{field_id}/overview", headers=owner)
 
     assert response.status_code == 409
-    assert "Its first run is queued" in response.json()["detail"]
+    assert "The newest run is queued" in response.json()["detail"]

@@ -120,7 +120,11 @@ def newest_finished_job(db: Session, field_id: int) -> FinishedJob | None:
     )
     if job_id is None:
         return None
+    return finished_job(db, job_id)
 
+
+def finished_job(db: Session, job_id: uuid.UUID) -> FinishedJob:
+    """Load a job whose runs are all done, with the daily rows of each run."""
     runs = list(
         db.scalars(
             select(SimulationRun)
