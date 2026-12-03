@@ -14,7 +14,8 @@ access token.
 
   signed_out -- login() or a refresh --> signed_in
   signed_in  -- token runs out or 401 --> one refresh --> signed_in
-                                          (signed_out if the refresh fails)
+                                          (signed_out if the refresh gets a 401,
+                                           unchanged on a 5xx or network error)
   any state  -- logout() --> signed_out
 
 Only one refresh runs at a time. The server rotates the refresh token on every
@@ -89,8 +90,10 @@ export async function login(email: string, password: string): Promise<void> {
  * Get a new access token with the refresh cookie, or null when that fails.
  *
  * Every caller during a refresh gets the same promise, so the cookie is sent
- * once. A rejected cookie (401) signs the tab out. A network error keeps the
- * state as it is, so the next request can try again.
+ * once. Only a rejected cookie (401) signs the tab out. A server error (for
+ * example a 500 after a short database error) or a network error keeps the
+ * state as it is, because the cookie may still be valid, so the next request
+ * can try again.
  */
 export function refreshAccessToken(): Promise<string | null> {
   refreshing ??= (async () => {
@@ -99,8 +102,11 @@ export function refreshAccessToken(): Promise<string | null> {
         method: "POST",
         credentials: "include",
       });
-      if (!response.ok) {
+      if (response.status === 401) {
         setState({ status: "signed_out" });
+        return null;
+      }
+      if (!response.ok) {
         return null;
       }
       const token = (await response.json()) as Token;
