@@ -81,6 +81,10 @@ function DrawControls({ initialValue, onChange }: DrawControlsProps) {
       rotateMode: false,
     });
 
+    // Rule: `drawn` holds at most one polygon, and refresh() reads only that
+    // one. The draw button is off while a polygon exists, and onCreate also
+    // removes any older polygon, so the map never shows a field the wizard
+    // does not save.
     const refresh = () => {
       const layer = drawn.getLayers()[0];
       if (layer instanceof Leaflet.Polygon) {
@@ -102,6 +106,11 @@ function DrawControls({ initialValue, onChange }: DrawControlsProps) {
     };
 
     const onCreate: Leaflet.PM.CreateEventHandler = (event) => {
+      drawn.eachLayer((old) => {
+        if (old !== event.layer) {
+          drawn.removeLayer(old);
+        }
+      });
       drawn.addLayer(event.layer);
       watch(event.layer);
       refresh();
