@@ -8,6 +8,7 @@ this module and api.jobs.queue change.
 """
 
 import datetime as dt
+import uuid
 from collections.abc import Sequence
 
 from sqlalchemy import func, select
@@ -62,8 +63,40 @@ def newest_job_runs(db: Session, field_id: int) -> list[SimulationRun]:
         .order_by(func.max(SimulationRun.created_at).desc())
         .limit(1)
     )
-    if job_id is None:
-        return []
+    return [] if job_id is None else job_runs(db, job_id)
+
+
+def current_job_runs(
+    db: Session, field_id: int, inputs_hash: str
+) -> list[SimulationRun]:
+    """Return the runs of the field's job for these inputs, or [] if it has none.
+
+    That is the job queue_job gives for the inputs: the newest one without a
+    failed run. When every job for the inputs failed, the newest failed one, so
+    the page can say why.
+
+    Use this, not newest_job_runs, to find the job a page should show. When
+    the demo date moves back, queue_job reuses an older job, and that job is
+    never the newest again.
+    """
+    job_id = db.scalar(
+        select(SimulationRun.job_id)
+        .where(
+            SimulationRun.field_id == field_id,
+            SimulationRun.inputs_hash == inputs_hash,
+        )
+        .group_by(SimulationRun.job_id)
+        .order_by(
+            func.bool_and(SimulationRun.status != RunStatus.failed).desc(),
+            func.max(SimulationRun.created_at).desc(),
+        )
+        .limit(1)
+    )
+    return [] if job_id is None else job_runs(db, job_id)
+
+
+def job_runs(db: Session, job_id: uuid.UUID) -> list[SimulationRun]:
+    """Return the runs of one job, in run order."""
     return list(
         db.scalars(
             select(SimulationRun)
