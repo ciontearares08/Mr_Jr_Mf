@@ -12,8 +12,8 @@ export default function Landing() {
         and a cloud backend to track crop health and predictive yields.
       </p>
       {/* buttonVariants() gives a normal link the same look as a <Button> */}
-      <Link to="/dashboard" className={buttonVariants({ size: "lg" })}>
-        View Live Dashboard
+      <Link to="/login" className={buttonVariants({ size: "lg" })}>
+        Sign in
       </Link>
     </section>
   );

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Moon, Sun } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -10,11 +10,30 @@ export default function ThemeToggle() {
     document.documentElement.classList.contains("dark"),
   );
 
+  // The theme lives in three places: the "dark" class, localStorage and this
+  // state. Another tab that changes it only writes localStorage, so follow the
+  // storage event to keep this tab in step.
+  useEffect(() => {
+    function followOtherTab(event: StorageEvent) {
+      if (event.key !== "theme") return;
+      const nextIsDark = event.newValue === "dark";
+      document.documentElement.classList.toggle("dark", nextIsDark);
+      setIsDark(nextIsDark);
+    }
+    window.addEventListener("storage", followOtherTab);
+    return () => window.removeEventListener("storage", followOtherTab);
+  }, []);
+
   function toggleTheme() {
     const nextIsDark = !isDark;
     document.documentElement.classList.toggle("dark", nextIsDark);
-    // Remember the choice so index.html can use it on the next visit
-    localStorage.setItem("theme", nextIsDark ? "dark" : "light");
+    // Remember the choice so index.html can use it on the next visit. Saving
+    // can fail (private mode, full storage); the theme still changes now.
+    try {
+      localStorage.setItem("theme", nextIsDark ? "dark" : "light");
+    } catch {
+      // Not saved, so the next visit starts with the default theme
+    }
     setIsDark(nextIsDark);
   }
 

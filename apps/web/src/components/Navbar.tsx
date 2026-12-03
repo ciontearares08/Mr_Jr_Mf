@@ -22,12 +22,6 @@ export default function Navbar() {
             Start Page
           </Link>
 
-          <Link
-            to="/dashboard"
-            className={buttonVariants({ variant: "ghost" })}
-          >
-            Dashboard
-          </Link>
           <Link to="/login" className={buttonVariants({ variant: "ghost" })}>
             Login
           </Link>
