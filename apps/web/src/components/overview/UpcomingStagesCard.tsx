@@ -1,12 +1,6 @@
-
 import { useState } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { Overview } from "@/services/fieldData";
 
 interface UpcomingStagesCardProps {
@@ -41,7 +35,8 @@ export default function UpcomingStagesCard({
     );
   }
 
-  const stage = upcoming[currentIndex];
+  const index = Math.min(currentIndex, upcoming.length - 1);
+  const stage = upcoming[index];
 
   const goPrevious = () => {
     setCurrentIndex((index) => Math.max(0, index - 1));
@@ -73,9 +68,7 @@ export default function UpcomingStagesCard({
 
           <div className="rounded-lg bg-muted/50 p-4 space-y-3">
             <div>
-              <p className="text-sm text-muted-foreground">
-                Expected date
-              </p>
+              <p className="text-sm text-muted-foreground">Expected date</p>
               <p className="text-xl font-semibold">
                 {formatDate(stage.date.median)}
               </p>
@@ -89,16 +82,12 @@ export default function UpcomingStagesCard({
               <div className="flex justify-between gap-4 text-sm">
                 <div>
                   <p className="text-muted-foreground">Earliest</p>
-                  <p className="font-medium">
-                    {formatDate(stage.date.min)}
-                  </p>
+                  <p className="font-medium">{formatDate(stage.date.min)}</p>
                 </div>
 
                 <div className="text-right">
                   <p className="text-muted-foreground">Latest</p>
-                  <p className="font-medium">
-                    {formatDate(stage.date.max)}
-                  </p>
+                  <p className="font-medium">{formatDate(stage.date.max)}</p>
                 </div>
               </div>
             </div>
@@ -107,13 +96,11 @@ export default function UpcomingStagesCard({
 
         <div className="space-y-4">
           <div className="flex items-center justify-center gap-1.5">
-            {upcoming.map((item, index) => (
+            {upcoming.map((item, i) => (
               <div
                 key={item.code}
                 className={`h-1.5 rounded-full transition-all ${
-                  index === currentIndex
-                    ? "w-8 bg-primary"
-                    : "w-2 bg-muted"
+                  i === index ? "w-8 bg-primary" : "w-2 bg-muted"
                 }`}
               />
             ))}

@@ -1,10 +1,5 @@
 import { Wheat } from "lucide-react";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { Overview } from "@/services/fieldData";
 
 interface YieldCardProps {
@@ -12,7 +7,28 @@ interface YieldCardProps {
 }
 
 export default function YieldCard({ metric }: YieldCardProps) {
+  if (metric.value === null) {
+    return (
+      <Card className="h-full">
+        <CardHeader>
+          <div className="flex items-center gap-2">
+            <div className="rounded-lg bg-primary/10 p-2 text-primary">
+              <Wheat className="size-5" />
+            </div>
+            <CardTitle>Predicted Yield</CardTitle>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <p className="text-sm text-muted-foreground">
+            No yield prediction yet.
+          </p>
+        </CardContent>
+      </Card>
+    );
+  }
+
   const { min, median, max } = metric.value;
+  // rest unchanged
 
   return (
     <Card className="h-full">

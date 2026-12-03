@@ -23,20 +23,29 @@ export default function GetField() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
+
     async function fetchOverview() {
       try {
         const data = await getOverview();
-        setOverview(data);
+        if (!cancelled) setOverview(data);
       } catch (err) {
-        setError(
-          err instanceof Error ? err.message : "Failed to fetch field overview",
-        );
+        if (!cancelled) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Failed to fetch field overview",
+          );
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
 
     fetchOverview();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   if (loading) {

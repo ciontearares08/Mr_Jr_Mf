@@ -1,31 +1,31 @@
-
+import type { Overview, Rating } from "@/services/fieldData";
 import { ChartNoAxesColumnIncreasing } from "lucide-react";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import type { Overview } from "@/services/fieldData";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 interface RatingsCardProps {
   metrics: Overview["metrics"];
 }
 
-function RatingIndicator({ rating }: { rating: string }) {
-  const styles: Record<string, string> = {
-    worst: "bg-red-100 text-red-800",
-    poor: "bg-orange-100 text-orange-800",
-    fair: "bg-yellow-100 text-yellow-800",
-    good: "bg-green-100 text-green-800",
-    great: "bg-emerald-100 text-emerald-800",
-  };
+const RATING_STYLES: Record<Rating, string> = {
+  worst: "bg-red-100 text-red-800",
+  poor: "bg-orange-100 text-orange-800",
+  fair: "bg-yellow-100 text-yellow-800",
+  good: "bg-green-100 text-green-800",
+  great: "bg-emerald-100 text-emerald-800",
+};
+
+function RatingIndicator({ rating }: { rating: Rating | null }) {
+  if (rating === null) {
+    return (
+      <span className="rounded-full bg-muted px-3 py-1 text-sm font-medium text-muted-foreground">
+        Not rated
+      </span>
+    );
+  }
 
   return (
     <span
-      className={`rounded-full px-3 py-1 text-sm font-medium ${
-        styles[rating] ?? "bg-muted text-muted-foreground"
-      }`}
+      className={`rounded-full px-3 py-1 text-sm font-medium ${RATING_STYLES[rating]}`}
     >
       {rating.charAt(0).toUpperCase() + rating.slice(1)}
     </span>
@@ -76,9 +76,7 @@ export default function RatingsCard({ metrics }: RatingsCardProps) {
               <RatingIndicator rating={item.rating} />
             </div>
 
-            {index < ratings.length - 1 && (
-              <div className="mt-5 border-b" />
-            )}
+            {index < ratings.length - 1 && <div className="mt-5 border-b" />}
           </div>
         ))}
       </CardContent>
