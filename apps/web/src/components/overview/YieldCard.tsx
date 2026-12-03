@@ -28,7 +28,6 @@ export default function YieldCard({ metric }: YieldCardProps) {
   }
 
   const { min, median, max } = metric.value;
-  // rest unchanged
 
   return (
     <Card className="h-full">

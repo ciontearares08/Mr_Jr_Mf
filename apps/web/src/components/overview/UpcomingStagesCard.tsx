@@ -110,7 +110,7 @@ export default function UpcomingStagesCard({
             <button
               type="button"
               onClick={goPrevious}
-              disabled={currentIndex === 0}
+              disabled={index === 0}
               className="inline-flex items-center gap-1 rounded-md border px-3 py-2 text-sm transition-colors hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <ChevronLeft className="size-4" />
@@ -118,13 +118,13 @@ export default function UpcomingStagesCard({
             </button>
 
             <span className="text-sm text-muted-foreground">
-              {currentIndex + 1} / {upcoming.length}
+              {index + 1} / {upcoming.length}
             </span>
 
             <button
               type="button"
               onClick={goNext}
-              disabled={currentIndex === upcoming.length - 1}
+              disabled={index === upcoming.length - 1}
               className="inline-flex items-center gap-1 rounded-md border px-3 py-2 text-sm transition-colors hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed"
             >
               Next
