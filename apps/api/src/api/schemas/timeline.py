@@ -4,6 +4,7 @@ from enum import StrEnum
 from pydantic import BaseModel, Field
 
 from api.schemas.common import DateRange, FloatRange, SourceInfo, Stage
+from api.schemas.job import PendingJob
 
 
 class StageStatus(StrEnum):
@@ -33,6 +34,14 @@ class Timeline(SourceInfo):
     as_of: datetime.date = Field(description="The demo date D")
     field_id: int
     stages: list[TimelineStage] = Field(description="All stages in season order")
+    pending_job: PendingJob | None = Field(
+        default=None,
+        description=(
+            "The field's newest job when it is newer than these results: poll it "
+            "while it is queued or running, show its error when it failed. None "
+            "when these results are from the newest job."
+        ),
+    )
 
 
 class TimelineDay(BaseModel):

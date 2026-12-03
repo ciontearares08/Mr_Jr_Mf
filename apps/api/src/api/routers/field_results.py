@@ -16,6 +16,8 @@ from api.auth.permissions import require_role
 from api.db.models.field import Field
 from api.db.models.field_member import FieldRole
 from api.db.models.weather_daily import WeatherDaily
+from api.jobs.field_jobs import current_inputs_hash
+from api.jobs.status import current_job_runs, demo_date_of, job_error, job_status
 from api.results import (
     RESULTS_VERSION,
     UNITS,
@@ -24,6 +26,7 @@ from api.results import (
     daily_series,
     date_range,
     farmer_stages,
+    finished_job,
     float_range,
     most_common,
     newest_finished_job,
@@ -33,6 +36,7 @@ from api.results import (
 )
 from api.routers.auth import CurrentUser, DbSession
 from api.schemas.common import Stage
+from api.schemas.job import JobStatus, PendingJob
 from api.schemas.overview import (
     Alerts,
     FieldInfo,
@@ -77,6 +81,38 @@ def is_stale(job: FinishedJob, demo_date: dt.date) -> bool:
     return job.demo_date is not None and job.demo_date != demo_date
 
 
+def shown_job(
+    db: DbSession, field: Field, demo_date: dt.date
+) -> tuple[FinishedJob, PendingJob | None]:
+    """Return the job whose results a page shows, and the job the page waits for.
+
+    The current job is the one queue_job gives for the field's inputs today,
+    found by its inputs_hash. The newest job by creation time is not always
+    it: when the demo date moves back, queue_job reuses an older finished job,
+    and that job is never the newest again.
+
+    - The current job is done: show it, nothing is pending.
+    - It is queued, running or failed: show the newest finished job, which is
+      stale, and return the current job as pending, so the page can poll it or
+      show why it failed.
+    - The field has no job for today's inputs yet: show the newest finished
+      job, nothing is pending.
+    """
+    runs = current_job_runs(db, field.id, current_inputs_hash(field, demo_date))
+    if runs and job_status(runs) == JobStatus.done:
+        return finished_job(db, runs[0].job_id), None
+    job = finished_job_or_409(db, field.id)
+    if not runs:
+        return job, None
+    return job, PendingJob(
+        id=runs[0].job_id,
+        status=job_status(runs),
+        error=job_error(runs),
+        demo_date=demo_date_of(runs),
+        created_at=min(run.created_at for run in runs),
+    )
+
+
 def stage_model(stage: StageDef) -> Stage:
     return Stage(code=stage.code, name=stage.name, zadoks=stage.zadoks)
 
@@ -110,8 +146,8 @@ class StageStarts:
 @router.get("/{field_id}/overview", response_model=Overview)
 def field_overview(field_id: int, user: CurrentUser, db: DbSession) -> Overview:
     field, _ = require_role(field_id, user, db, FieldRole.viewer)
-    job = finished_job_or_409(db, field_id)
     demo_date = get_demo_date(db)
+    job, pending = shown_job(db, field, demo_date)
     stale = is_stale(job, demo_date)
     updated_at = job.finished_at
 
@@ -170,6 +206,7 @@ def field_overview(field_id: int, user: CurrentUser, db: DbSession) -> Overview:
         alerts=Alerts(updated_at=updated_at, stale=stale, items=[]),
         summary=None,
         satellite=None,
+        pending_job=pending,
     )
 
 
@@ -216,9 +253,9 @@ def weather_on(db: DbSession, cell_id: str | None, date: dt.date) -> Weather | N
 
 @router.get("/{field_id}/timeline", response_model=Timeline)
 def field_timeline(field_id: int, user: CurrentUser, db: DbSession) -> Timeline:
-    require_role(field_id, user, db, FieldRole.viewer)
-    job = finished_job_or_409(db, field_id)
+    field, _ = require_role(field_id, user, db, FieldRole.viewer)
     demo_date = get_demo_date(db)
+    job, pending = shown_job(db, field, demo_date)
 
     starts = StageStarts(job)
     current, _ = starts.current(demo_date)
@@ -254,6 +291,7 @@ def field_timeline(field_id: int, user: CurrentUser, db: DbSession) -> Timeline:
         as_of=demo_date,
         field_id=field_id,
         stages=stages,
+        pending_job=pending,
     )
 
 
@@ -261,9 +299,9 @@ def field_timeline(field_id: int, user: CurrentUser, db: DbSession) -> Timeline:
 def field_timeline_details(
     field_id: int, user: CurrentUser, db: DbSession
 ) -> TimelineDetails:
-    require_role(field_id, user, db, FieldRole.viewer)
-    job = finished_job_or_409(db, field_id)
+    field, _ = require_role(field_id, user, db, FieldRole.viewer)
     demo_date = get_demo_date(db)
+    job, _ = shown_job(db, field, demo_date)
 
     rows = [job.days[run.id] for run in job.runs]
     series = [daily_series(run_rows) for run_rows in rows]

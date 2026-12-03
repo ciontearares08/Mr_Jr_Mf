@@ -11,6 +11,7 @@ from api.schemas.common import (
     SourceInfo,
     Stage,
 )
+from api.schemas.job import PendingJob
 
 
 class SowingStatus(StrEnum):
@@ -167,3 +168,11 @@ class Overview(BaseModel):
         description="None until the health summary exists (S9-05)"
     )
     satellite: Satellite | None = Field(description="None until S6-37")
+    pending_job: PendingJob | None = Field(
+        default=None,
+        description=(
+            "The field's newest job when it is newer than these results: poll it "
+            "while it is queued or running, show its error when it failed. None "
+            "when these results are from the newest job."
+        ),
+    )

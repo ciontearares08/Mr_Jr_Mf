@@ -47,7 +47,7 @@ def queue_job(
     if len(set(seasons)) < len(seasons):
         raise ValueError(f"A season comes more than once: {list(seasons)}")
 
-    inputs_hash = hash_inputs({"inputs": inputs, "seasons": list(seasons)})
+    inputs_hash = job_hash(inputs, seasons)
     lock_key = queue_lock_key(field_id, inputs_hash)
     db.execute(select(func.pg_advisory_xact_lock(lock_key)))
     reusable_job_id = find_reusable_job(db, field_id, inputs_hash)
@@ -100,6 +100,11 @@ def queue_lock_key(field_id: int, inputs_hash: str) -> int:
     """
     digest = hashlib.sha256(f"queue:{field_id}:{inputs_hash}".encode()).digest()
     return int.from_bytes(digest[:8], "big", signed=True)
+
+
+def job_hash(inputs: Mapping[str, object], seasons: Sequence[str]) -> str:
+    """Return the inputs_hash of a job with these inputs and seasons."""
+    return hash_inputs({"inputs": inputs, "seasons": list(seasons)})
 
 
 def hash_inputs(inputs: Mapping[str, object]) -> str:
