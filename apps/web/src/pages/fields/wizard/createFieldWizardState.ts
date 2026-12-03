@@ -7,14 +7,30 @@ export type WizardStep = 1 | 2 | 3 | 4;
 
 type SowingWindow = components["schemas"]["SowingWindow"];
 
+/* The outline of the field, as one value, so only real combinations exist.
+  It is worked out once per change in SET_GEOMETRY, so a render does not run
+  kinks() and booleanWithin() again.
+
+    none --draw or type--> invalid  (edges cross, or too few corners)
+                           inside   (valid, inside Denmark)
+                           outside  (valid, outside Denmark) --Next--> rejected
+
+  A new outline always starts again from the top, so "rejected" is cleared. */
+export type Boundary =
+  | { kind: "none" }
+  | { kind: "invalid"; geometry: GeoJSONPolygon }
+  | { kind: "inside"; geometry: GeoJSONPolygon }
+  // rejected: Next was pressed, so the step shows the outside-Denmark error
+  | { kind: "outside"; geometry: GeoJSONPolygon; rejected: boolean };
+
 export interface CreateFieldWizardState {
   step: WizardStep;
   name: string;
-  geometry: GeoJSONPolygon | null;
-  // worked out once per geometry change in SET_GEOMETRY, so a render does not run kinks() and booleanWithin() again
-  boundaryValid: boolean;
-  insideDenmark: boolean;
-  outsideDenmark: boolean; // true after Next was pressed with a field outside Denmark; shows the error
+  boundary: Boundary;
+  /* true while the typed corners are half filled in. The wizard then still
+    holds the last complete outline, which is not what the user sees, so Next
+    is off until the rows are complete again or the tab is closed. */
+  boundaryDraftIncomplete: boolean;
   sowingDate: string | null;
   sowingWindow: SowingWindow | null;
 }
@@ -22,6 +38,7 @@ export interface CreateFieldWizardState {
 export type CreateFieldWizardAction =
   | { type: "SET_NAME"; name: string }
   | { type: "SET_GEOMETRY"; geometry: GeoJSONPolygon | null }
+  | { type: "SET_BOUNDARY_DRAFT"; complete: boolean }
   | {
       type: "SET_SOWING";
       sowingDate: string | null;
@@ -34,13 +51,28 @@ export type CreateFieldWizardAction =
 export const initialWizardState: CreateFieldWizardState = {
   step: 1,
   name: "",
-  geometry: null,
-  boundaryValid: false,
-  insideDenmark: false,
-  outsideDenmark: false,
+  boundary: { kind: "none" },
+  boundaryDraftIncomplete: false,
   sowingDate: null,
   sowingWindow: null,
 };
+
+export function boundaryOf(geometry: GeoJSONPolygon | null): Boundary {
+  if (geometry === null) {
+    return { kind: "none" };
+  }
+  // booleanWithin() needs a proper polygon, so check the outline first
+  if (!isBoundaryValid(geometry)) {
+    return { kind: "invalid", geometry };
+  }
+  return isInsideDenmark(geometry)
+    ? { kind: "inside", geometry }
+    : { kind: "outside", geometry, rejected: false };
+}
+
+export function geometryOf(boundary: Boundary): GeoJSONPolygon | null {
+  return boundary.kind === "none" ? null : boundary.geometry;
+}
 
 // function to check if the name has valid characters and is of length <=50
 export function isNameStepValid(name: string): boolean {
@@ -48,8 +80,8 @@ export function isNameStepValid(name: string): boolean {
   return trimmed.length >= 1 && trimmed.length <= 50;
 }
 
-/* function to check if there exists a valid input to be able to go to the next step
-returns false if not returns the check which advances to next step. */
+/* Whether Next is enabled on a step. On step 2, a field outside Denmark keeps
+  Next enabled until it is pressed, so pressing it can show why it is refused. */
 export function canAdvanceFromStep(
   state: CreateFieldWizardState,
   step: WizardStep = state.step,
@@ -58,18 +90,24 @@ export function canAdvanceFromStep(
     return isNameStepValid(state.name);
   }
   if (step === 2) {
-    return state.boundaryValid && !state.outsideDenmark;
+    const { boundary } = state;
+    return (
+      !state.boundaryDraftIncomplete &&
+      (boundary.kind === "inside" ||
+        (boundary.kind === "outside" && !boundary.rejected))
+    );
   }
   return false;
 }
 
-// helper function for canReachStep (may put in separate file later)
-function isStepComplete(
+/* Whether a step is done. The step bar shows this and canReachStep uses it,
+  so a tick in the bar and being allowed to jump past a step always agree. */
+export function isStepComplete(
   state: CreateFieldWizardState,
   step: WizardStep,
 ): boolean {
   if (step === 2) {
-    return canAdvanceFromStep(state, 2) && state.insideDenmark;
+    return state.boundary.kind === "inside" && !state.boundaryDraftIncomplete;
   }
   return canAdvanceFromStep(state, step);
 }
@@ -87,17 +125,6 @@ export function canReachStep(
   return true;
 }
 
-/* Called when the user tries to leave step 2. Returns the state with the
-  outside-Denmark error set when the field is outside Denmark, otherwise null. */
-function rejectOutsideDenmark(
-  state: CreateFieldWizardState,
-): CreateFieldWizardState | null {
-  if (state.step === 2 && state.boundaryValid && !state.insideDenmark) {
-    return { ...state, outsideDenmark: true };
-  }
-  return null;
-}
-
 // function that helps create the field
 export function createFieldWizardReducer(
   state: CreateFieldWizardState,
@@ -109,19 +136,18 @@ export function createFieldWizardReducer(
         ...state,
         name: action.name,
       };
-    case "SET_GEOMETRY": {
-      const boundaryValid = isBoundaryValid(action.geometry);
+    case "SET_GEOMETRY":
       return {
         ...state,
-        geometry: action.geometry,
-        boundaryValid,
-        // only checked for a valid outline; booleanWithin() needs a proper polygon
-        insideDenmark:
-          boundaryValid &&
-          action.geometry !== null &&
-          isInsideDenmark(action.geometry),
-        outsideDenmark: false,
+        boundary: boundaryOf(action.geometry),
       };
+    case "SET_BOUNDARY_DRAFT": {
+      const incomplete = !action.complete;
+      // The same state object when nothing changed, so React skips the render
+      if (state.boundaryDraftIncomplete === incomplete) {
+        return state;
+      }
+      return { ...state, boundaryDraftIncomplete: incomplete };
     }
     case "SET_SOWING":
       return {
@@ -133,9 +159,9 @@ export function createFieldWizardReducer(
       if (state.step >= 4 || !canAdvanceFromStep(state, state.step)) {
         return state;
       }
-      const rejected = rejectOutsideDenmark(state);
-      if (rejected) {
-        return rejected;
+      // Leaving step 2 with a field outside Denmark: stay and show the error
+      if (state.step === 2 && state.boundary.kind === "outside") {
+        return { ...state, boundary: { ...state.boundary, rejected: true } };
       }
       return {
         ...state,
@@ -151,15 +177,12 @@ export function createFieldWizardReducer(
         step: (state.step - 1) as WizardStep,
       };
     }
-    case "GO_TO_STEP": {
-      if (canReachStep(state, action.step)) {
-        return {
-          ...state,
-          step: action.step,
-        };
-      }
-      return rejectOutsideDenmark(state) ?? state;
-    }
+    case "GO_TO_STEP":
+      // Only moves. A step that cannot be reached yet does nothing, and its
+      // button in the step bar is disabled too.
+      return canReachStep(state, action.step)
+        ? { ...state, step: action.step }
+        : state;
     default:
       return state;
   }
