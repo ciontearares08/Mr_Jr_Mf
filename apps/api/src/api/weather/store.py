@@ -21,6 +21,18 @@ cell have different stations, the last download of a day sets its wind_min.
 
 A day that DMI has no value for is stored as NULL, never as 0, so 0 mm of rain
 always means a dry day. The one exception is wind_min (see NO_WIND_MIN).
+
+A day moves through these states, all in its weather_daily row:
+
+    no row -> complete                  (a download had all required values)
+    no row -> incomplete                (a required value is NULL; still missing)
+    incomplete -> complete              (a later download filled it)
+    incomplete -> DMI has no value      (asked again once settled, still NULL)
+
+missing_days lists every day that is not complete, so the simulation and
+scripts/check_seasons.py see the real gaps. fetch_missing only downloads the
+days that are missing and not marked dmi_has_no_value, so one day DMI never
+has does not make every job download years of weather again.
 """
 
 import dataclasses
@@ -60,6 +72,11 @@ ONE_DAY = dt.timedelta(days=1)
 # cell), so 0 is a safe guess. Leaving the day NULL would keep it missing
 # forever, and every fetch_missing call would download it again.
 NO_WIND_MIN = 0.0
+
+# DMI calculates the newest days a few hours late, sometimes a day or two. A
+# day still missing after a download is only marked dmi_has_no_value when it
+# is at least this old, so a day DMI is still calculating is fetched again.
+DMI_SETTLED_AFTER = dt.timedelta(days=3)
 
 
 def save_rows(db: Session, cell_id: str, days: Iterable[WeatherDay]) -> int:
@@ -143,17 +160,19 @@ def fetch_missing(
 ) -> int:
     """Download the missing days from HISTORY_START to `until` and save them.
 
-    missing_days decides which days are missing. They are downloaded as one
-    range, from the first missing day to `until`, so this also fills holes in
-    older seasons. A day that DMI never has a grid value for stays missing,
-    and every call downloads it again.
+    days_to_download decides which days to ask for. They are downloaded as one
+    range, from the first of them to `until`, so this also fills holes in older
+    seasons. A day that is still missing after the download, and is older than
+    DMI_SETTLED_AFTER, is marked dmi_has_no_value: DMI has had time to
+    calculate it, so asking again would only download the same years again on
+    every call. It stays missing for the simulation (see missing_days).
 
     `until` is limited to yesterday, because DMI has no daily values for a day
-    that has not ended. Returns 0 without calling DMI when no day is missing,
-    otherwise the number of rows saved.
+    that has not ended. Returns 0 without calling DMI when no day needs a
+    download, otherwise the number of rows saved.
     """
     until = min(until, danish_today() - ONE_DAY)
-    gaps = missing_days(db, cell_id, HISTORY_START, until)
+    gaps = days_to_download(db, cell_id, HISTORY_START, until)
     if not gaps:
         return 0
 
@@ -162,13 +181,61 @@ def fetch_missing(
     # fetch_daily_weather raises NoWeatherData. The day before the first gap is
     # complete, so including it avoids that.
     start = max(HISTORY_START, gaps[0] - ONE_DAY)
-    return load_range(db, cell_id, wind_station_id, start, until, client)
+    saved = load_range(db, cell_id, wind_station_id, start, until, client)
+
+    settled = danish_today() - DMI_SETTLED_AFTER
+    still_missing = missing_days(db, cell_id, start, min(until, settled))
+    mark_dmi_has_no_value(db, cell_id, still_missing)
+    return saved
+
+
+def days_to_download(
+    db: Session, cell_id: str, start: dt.date, end: dt.date
+) -> list[dt.date]:
+    """Return the missing days from start to end that DMI may still have.
+
+    Like missing_days, but without the days marked dmi_has_no_value.
+    """
+    rows = stored_rows(db, cell_id, start, end)
+    known_gaps = {row.date for row in rows if row.dmi_has_no_value}
+    return [
+        date
+        for date in dates_without_values(rows, REQUIRED_COLUMNS, start, end)
+        if date not in known_gaps
+    ]
+
+
+def mark_dmi_has_no_value(db: Session, cell_id: str, dates: Iterable[dt.date]) -> None:
+    """Mark these days as asked for and not given by DMI.
+
+    A day without a row gets one, with NULL values. A later download that has
+    a value still fills it (save_rows keeps the flag), and then the day counts
+    as complete. To ask DMI for the marked days again, for example after DMI
+    fixed its data, set dmi_has_no_value to false for the cell.
+    """
+    rows = [
+        {"cell_id": cell_id, "date": date, "dmi_has_no_value": True} for date in dates
+    ]
+    if not rows:
+        return
+    insert_rows = insert(WeatherDaily)
+    db.execute(
+        insert_rows.on_conflict_do_update(
+            index_elements=[WeatherDaily.cell_id, WeatherDaily.date],
+            set_={"dmi_has_no_value": True},
+        ),
+        rows,
+    )
 
 
 def missing_days(
     db: Session, cell_id: str, start: dt.date, end: dt.date
 ) -> list[dt.date]:
-    """Return the dates from start to end that have no row or a NULL required value."""
+    """Return the dates from start to end that have no row or a NULL required value.
+
+    This includes the days marked dmi_has_no_value: they are still missing for
+    the simulation, even though fetch_missing does not download them again.
+    """
     rows = stored_rows(db, cell_id, start, end)
     return dates_without_values(rows, REQUIRED_COLUMNS, start, end)
 

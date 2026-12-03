@@ -60,14 +60,15 @@ def stored(db: Session, date: dt.date) -> WeatherDaily | None:
 class FakeDmi:
     """Stands in for fetch_daily_weather and records the requested ranges.
 
-    Every day is complete, except the days in not_calculated_yet, which have
-    no radiation, and the days in no_wind_min. Like the real client, it raises NoWeatherData when a required
-    column has no value on any day.
+    Every day is complete, except the days in not_calculated_yet and never_has,
+    which have no radiation, and the days in no_wind_min. Like the real client,
+    it raises NoWeatherData when a required column has no value on any day.
     """
 
     def __init__(self) -> None:
         self.requests: list[tuple[dt.date, dt.date]] = []
         self.not_calculated_yet: set[dt.date] = set()
+        self.never_has: set[dt.date] = set()
         self.no_wind_min: set[dt.date] = set()
 
     def __call__(
@@ -82,7 +83,7 @@ class FakeDmi:
         self.requests.append((start, end))
         days = [weather_day(date) for date in dates_between(start, end)]
         for i, day in enumerate(days):
-            if day.date in self.not_calculated_yet:
+            if day.date in self.not_calculated_yet | self.never_has:
                 days[i] = weather_day(day.date, radn=None)
             if day.date in self.no_wind_min:
                 days[i] = weather_day(day.date, wind_min=None)
@@ -324,6 +325,55 @@ def test_fetch_missing_waits_quietly_for_dmi_to_calculate_yesterday(
     fetch_missing(db, CELL, STATION, yesterday)
 
     assert missing_days(db, CELL, HISTORY_START, yesterday) == []
+
+
+def test_fetch_missing_does_not_download_a_day_dmi_never_has_again(
+    db: Session, fake_dmi: FakeDmi
+) -> None:
+    # 15 June 2017 has no row, and DMI has no radiation for it either.
+    save_complete_days(db, HISTORY_START, D(2017, 6, 14))
+    save_complete_days(db, D(2017, 6, 16), D(2020, 1, 31))
+    fake_dmi.never_has = {D(2017, 6, 15)}
+
+    fetch_missing(db, CELL, STATION, D(2020, 1, 31))
+    second = fetch_missing(db, CELL, STATION, D(2020, 1, 31))
+
+    # One download only, not two and a half years again on every call
+    assert fake_dmi.requests == [(D(2017, 6, 14), D(2020, 1, 31))]
+    assert second == 0
+    row = stored(db, D(2017, 6, 15))
+    assert row is not None and row.dmi_has_no_value
+    # Still a gap for the simulation and for scripts/check_seasons.py
+    assert missing_days(db, CELL, HISTORY_START, D(2020, 1, 31)) == [D(2017, 6, 15)]
+
+
+def test_fetch_missing_only_marks_days_that_dmi_had_time_to_calculate(
+    db: Session, fake_dmi: FakeDmi, yesterday: dt.date
+) -> None:
+    save_complete_days(db, HISTORY_START, yesterday - dt.timedelta(days=1))
+    fake_dmi.never_has = {yesterday}
+
+    fetch_missing(db, CELL, STATION, yesterday)
+    fetch_missing(db, CELL, STATION, yesterday)
+
+    # Yesterday may only be late, so it is asked for again and not marked
+    assert len(fake_dmi.requests) == 2
+    row = stored(db, yesterday)
+    assert row is None or not row.dmi_has_no_value
+
+
+def test_a_marked_day_counts_as_complete_once_it_has_values(
+    db: Session, fake_dmi: FakeDmi
+) -> None:
+    save_complete_days(db, HISTORY_START, D(2020, 1, 9))
+    fake_dmi.never_has = {D(2020, 1, 10)}
+    fetch_missing(db, CELL, STATION, D(2020, 1, 12))
+    assert missing_days(db, CELL, HISTORY_START, D(2020, 1, 12)) == [D(2020, 1, 10)]
+
+    # A later download of the same range has the value after all
+    save_rows(db, CELL, [weather_day(D(2020, 1, 10))])
+
+    assert missing_days(db, CELL, HISTORY_START, D(2020, 1, 12)) == []
 
 
 # --- missing_days -----------------------------------------------------------
