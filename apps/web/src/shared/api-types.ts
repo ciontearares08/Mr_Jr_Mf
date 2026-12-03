@@ -124,6 +124,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/fields/{field_id}/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Queue Field Job Again
+         * @description Queue the field's job for today's demo date again, for example after it failed.
+         *
+         *     A job fails for good when DMI is down (no wind station, no weather) or the
+         *     sim service cannot be reached, and nothing retries it by itself. Only an
+         *     owner may start it again. Safe to call twice: when a job with the same
+         *     inputs is queued, running or done, that job comes back and nothing new is
+         *     queued (see api.jobs.queue).
+         */
+        post: operations["queue_field_job_again_fields__field_id__jobs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/fields/{field_id}/runs": {
         parameters: {
             query?: never;
@@ -1326,6 +1352,37 @@ export interface operations {
             header?: never;
             path: {
                 job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    queue_field_job_again_fields__field_id__jobs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                field_id: number;
             };
             cookie?: never;
         };

@@ -14,9 +14,11 @@ from sqlalchemy import func, select
 from api.auth.permissions import require_role
 from api.db.models.field_member import FieldRole
 from api.db.models.simulation import SimulationRun
+from api.jobs.field_jobs import queue_field_job
 from api.jobs.status import demo_date_of, finished_at, job_error, job_status
 from api.routers.auth import CurrentUser, DbSession
 from api.schemas.job import JobRead, JobSummary
+from api.settings import get_demo_date
 
 router = APIRouter(tags=["jobs"])
 
@@ -56,6 +58,22 @@ def read_job(job_id: uuid.UUID, user: CurrentUser, db: DbSession) -> JobRead:
         created_at=min(run.created_at for run in runs),
         finished_at=finished_at(runs),
     )
+
+
+@router.post("/fields/{field_id}/jobs", response_model=JobRead)
+def queue_field_job_again(field_id: int, user: CurrentUser, db: DbSession) -> JobRead:
+    """Queue the field's job for today's demo date again, for example after it failed.
+
+    A job fails for good when DMI is down (no wind station, no weather) or the
+    sim service cannot be reached, and nothing retries it by itself. Only an
+    owner may start it again. Safe to call twice: when a job with the same
+    inputs is queued, running or done, that job comes back and nothing new is
+    queued (see api.jobs.queue).
+    """
+    field, _ = require_role(field_id, user, db, FieldRole.owner)
+    job_id = queue_field_job(db, field, get_demo_date(db))
+    db.commit()
+    return read_job(job_id, user, db)
 
 
 @router.get("/fields/{field_id}/runs", response_model=list[JobSummary])
