@@ -1,7 +1,8 @@
 import datetime
 from enum import StrEnum
+from typing import Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from api.schemas.common import (
     DateRange,
@@ -20,12 +21,33 @@ class SowingStatus(StrEnum):
 
 
 class Sowing(BaseModel):
+    """The sowing card.
+
+    Three shapes are valid: sown on a date, planned on a date, or planned in a
+    window (with or without a predicted date). The fields table has the same
+    rule for the farmer's input (ck_fields_sowing_date_or_window).
+    """
+
     status: SowingStatus
     date: datetime.date | None = Field(
         description="Actual sowing date when sown, otherwise the predicted date"
     )
     window_start: datetime.date | None
     window_end: datetime.date | None
+
+    @model_validator(mode="after")
+    def date_or_window(self) -> Self:
+        if (self.window_start is None) != (self.window_end is None):
+            raise ValueError("A sowing window has both a start and an end")
+        if self.status is SowingStatus.sown and self.date is None:
+            raise ValueError("A sown field has a sowing date")
+        if (
+            self.status is SowingStatus.planned
+            and self.date is None
+            and self.window_start is None
+        ):
+            raise ValueError("A planned sowing has a date or a window")
+        return self
 
 
 class FieldInfo(BaseModel):
