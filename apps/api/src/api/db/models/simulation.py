@@ -66,8 +66,8 @@ class SimulationRun(Base):
     )
     # The past weather season after the demo date, for example "2018/19".
     season: Mapped[str] = mapped_column(String(7))
-    # A hash of everything the job depends on, so a finished job with the same
-    # inputs is not run again (see api.jobs.queue).
+    # A hash of everything the job depends on, so a queued, running or finished
+    # job with the same inputs is not run again (see api.jobs.queue).
     inputs_hash: Mapped[str] = mapped_column(String(64))
     # The inputs that queue_job got, as JSON. The worker reads the sowing date
     # or window from here, and the run history shows the demo date.
