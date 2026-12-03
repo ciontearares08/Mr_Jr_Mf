@@ -28,11 +28,13 @@ A day moves through these states, all in its weather_daily row:
     no row -> incomplete                (a required value is NULL; still missing)
     incomplete -> complete              (a later download filled it)
     incomplete -> DMI has no value      (asked again once settled, still NULL)
+    DMI has no value -> incomplete      (after DMI_RECHECK_AFTER, asked again)
 
 missing_days lists every day that is not complete, so the simulation and
 scripts/check_seasons.py see the real gaps. fetch_missing only downloads the
-days that are missing and not marked dmi_has_no_value, so one day DMI never
-has does not make every job download years of weather again.
+days that are missing and not marked dmi_has_no_value in the last
+DMI_RECHECK_AFTER, so one day DMI never has does not make every job download
+years of weather again, and a day marked by mistake is asked for again later.
 """
 
 import dataclasses
@@ -77,6 +79,12 @@ NO_WIND_MIN = 0.0
 # day still missing after a download is only marked dmi_has_no_value when it
 # is at least this old, so a day DMI is still calculating is fetched again.
 DMI_SETTLED_AFTER = dt.timedelta(days=3)
+
+# A day marked dmi_has_no_value is asked for again when its mark is this old.
+# A short DMI outage that sends an answer with gaps could otherwise mark years
+# of days for good, and then those seasons fail with WeatherGapError until
+# someone resets the flag by hand. fetched_at says when DMI was last asked.
+DMI_RECHECK_AFTER = dt.timedelta(days=30)
 
 
 def save_rows(db: Session, cell_id: str, days: Iterable[WeatherDay]) -> int:
@@ -179,7 +187,8 @@ def fetch_missing(
     # DMI calculates the newest days a few hours late. A download of only those
     # days can have no value at all in a required column, and then
     # fetch_daily_weather raises NoWeatherData. The day before the first gap is
-    # complete, so including it avoids that.
+    # usually complete, so including it avoids that. It can also be a day
+    # marked dmi_has_no_value, which has no values, and then it does not help.
     start = max(HISTORY_START, gaps[0] - ONE_DAY)
     saved = load_range(db, cell_id, wind_station_id, start, until, client)
 
@@ -194,10 +203,16 @@ def days_to_download(
 ) -> list[dt.date]:
     """Return the missing days from start to end that DMI may still have.
 
-    Like missing_days, but without the days marked dmi_has_no_value.
+    Like missing_days, but without the days marked dmi_has_no_value in the last
+    DMI_RECHECK_AFTER. A day with an older mark is asked for again.
     """
     rows = stored_rows(db, cell_id, start, end)
-    known_gaps = {row.date for row in rows if row.dmi_has_no_value}
+    recheck_before = dt.datetime.now(dt.UTC) - DMI_RECHECK_AFTER
+    known_gaps = {
+        row.date
+        for row in rows
+        if row.dmi_has_no_value and row.fetched_at > recheck_before
+    }
     return [
         date
         for date in dates_without_values(rows, REQUIRED_COLUMNS, start, end)
@@ -210,8 +225,9 @@ def mark_dmi_has_no_value(db: Session, cell_id: str, dates: Iterable[dt.date]) -
 
     A day without a row gets one, with NULL values. A later download that has
     a value still fills it (save_rows keeps the flag), and then the day counts
-    as complete. To ask DMI for the marked days again, for example after DMI
-    fixed its data, set dmi_has_no_value to false for the cell.
+    as complete. fetched_at is set to now, so days_to_download asks for the
+    day again after DMI_RECHECK_AFTER. To ask DMI for the marked days at once,
+    set dmi_has_no_value to false for the cell.
     """
     rows = [
         {"cell_id": cell_id, "date": date, "dmi_has_no_value": True} for date in dates
@@ -222,7 +238,7 @@ def mark_dmi_has_no_value(db: Session, cell_id: str, dates: Iterable[dt.date]) -
     db.execute(
         insert_rows.on_conflict_do_update(
             index_elements=[WeatherDaily.cell_id, WeatherDaily.date],
-            set_={"dmi_has_no_value": True},
+            set_={"dmi_has_no_value": True, "fetched_at": func.now()},
         ),
         rows,
     )
