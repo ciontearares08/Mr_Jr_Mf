@@ -1,10 +1,11 @@
 import datetime as dt
+import json
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
-from sim.apsim import ApsimError, run_season, run_seasons
+from sim.apsim import MODEL_PATH, ApsimError, run_season, run_seasons
 
 WEATHER_PATH = Path(__file__).parent / "fixtures" / "Copenhagen_2025-26.met"
 
@@ -33,6 +34,11 @@ def test_run_season_returns_one_row_per_day_of_the_season() -> None:
     assert [f"paw_{n}" for n in range(1, 8)] == [
         c for c in df.columns if c.startswith("paw_")
     ]
+    stages = json.loads((MODEL_PATH.parent / "stages.json").read_text(encoding="utf-8"))
+    known = {stage["apsim_stage"] for stage in stages if stage["apsim_stage"]}
+    reported = {stage for stage in df["stage"].dropna() if stage}
+    missing = reported - known
+    assert not missing, f"Add these stages to apps/sim/models/stages.json: {missing}"
 
 
 def test_run_season_reports_soil_water_in_mm_and_the_stem_count() -> None:

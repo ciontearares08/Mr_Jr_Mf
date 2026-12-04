@@ -13,7 +13,7 @@
     "farmer_name": "Germination",
     "zadoks": 5.0,
     "show_farmer": true,
-    "note": "The seed needs moist soil to germinate, a dry seedbed delay the germination and gives an uneven crop."
+    "note": "The seed needs moist soil to germinate, a dry seedbed delays the germination and gives an uneven crop."
   },
   {
     "stage_name": "Emergence",
@@ -21,7 +21,7 @@
     "farmer_name": "Emergence",
     "zadoks": 10.0,
     "show_farmer": true,
-    "note": "Shoots begin to break the surfaceof the soil, a uniform emergence sets up an even canopy for optimal light interception."
+    "note": "Shoots begin to break the surface of the soil, a uniform emergence sets up an even canopy for optimal light interception."
   },
   {
     "stage_name": "DoubleRidge",
@@ -53,7 +53,7 @@
     "farmer_name": "Stem extension",
     "zadoks": 30.0,
     "show_farmer": true,
-    "note": "Deman in high water and nutrient uptake increase as rapid stem elongation begins, protect against lodging and early fungal diseases."
+    "note": "Demand in high water and nutrient uptake increase as rapid stem elongation begins, protect against lodging and early fungal diseases."
   },
   {
     "stage_name": "FlagLeafAppearance",
