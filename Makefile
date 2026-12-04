@@ -12,7 +12,7 @@ require = @command -v $(1) >/dev/null 2>&1 || { echo "error: '$(1)' not found. $
 .DEFAULT_GOAL := help
 .PHONY: help api-setup api-install api-dev worker-dev api-lint api-format api-test api-check \
 	sim-setup sim-install sim-dev sim-lint sim-format sim-test sim-check \
-	migration migrate migrate-down db-reset db-seed db-fresh db-nuke web-setup web-dev web-lint web-typecheck web-build web-check api-types \
+	migration migrate migrate-down db-reset db-seed db-demo-seed db-fresh db-nuke web-setup web-dev web-lint web-typecheck web-build web-check api-types \
 	up down logs hooks
 
 help: ## Show this help
@@ -98,6 +98,10 @@ db-reset: ## Drop everything and re-run all migrations (deletes all data!)
 db-seed: ## Add the dev seed data from apps/api/src/api/db/seed.py (needs APP_ENV=development)
 	$(call require,uv,$(API_HINT))
 	cd $(API) && uv run python -m api.db.seed
+
+db-demo-seed: ## Add the exam demo users and fields, and queue their jobs (needs DEMO_PRESENTER_PASSWORD and DEMO_FARMER_PASSWORD)
+	$(call require,uv,$(API_HINT))
+	cd $(API) && uv run python -m api.db.demo_seed
 
 db-fresh: ## Drop the schema, run all migrations, then seed (deletes all data!)
 	$(call require,uv,$(API_HINT))

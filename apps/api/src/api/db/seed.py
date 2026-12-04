@@ -46,11 +46,14 @@ class SeedField:
     # (lon, lat) corners in WGS84. The first and last corner are the same.
     corners: list[tuple[float, float]]
     # The DMI grid cell and min wind station are written out here instead of
-    # looked up, so seeding never calls DMI. test_seed checks the cell.
+    # looked up, so seeding never calls DMI. test_seed checks the cell. With no
+    # wind station, the worker looks it up before the first job.
     cell_id: str
-    wind_station_id: str
-    sowing_window_start: dt.date
-    sowing_window_end: dt.date
+    wind_station_id: str | None
+    # A field has a sowing window or a sowing date, never both
+    sowing_window_start: dt.date | None = None
+    sowing_window_end: dt.date | None = None
+    sowing_date: dt.date | None = None
 
 
 @dataclass(frozen=True)
@@ -142,8 +145,9 @@ def upsert_field(db: Session, seed_field: SeedField, owner: User) -> Field:
     field.geom = from_shape(polygon, srid=4326)
     field.area_ha = area_ha(polygon)
     field.cell_id = seed_field.cell_id
-    field.wind_station_id = seed_field.wind_station_id
-    field.sowing_date = None
+    # Keep a station the worker found, so a second seed run changes nothing
+    field.wind_station_id = seed_field.wind_station_id or field.wind_station_id
+    field.sowing_date = seed_field.sowing_date
     field.sowing_window_start = seed_field.sowing_window_start
     field.sowing_window_end = seed_field.sowing_window_end
     db.flush()
