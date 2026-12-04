@@ -11,7 +11,6 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-
 # revision identifiers, used by Alembic.
 revision: str = "376f3cf5ddb7"
 down_revision: str | Sequence[str] | None = "c7e2a9d41b58"
