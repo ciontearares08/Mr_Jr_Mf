@@ -10,7 +10,9 @@ from api.db.models.field_member import FieldRole
 class FieldAllowedEmail(Base):
     __tablename__ = "field_allowed_emails"
     __table_args__ = (
-        UniqueConstraint("field_id", "email", name="uq_field_allowed_emails_field_email"),
+        UniqueConstraint(
+            "field_id", "email", name="uq_field_allowed_emails_field_email"
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
