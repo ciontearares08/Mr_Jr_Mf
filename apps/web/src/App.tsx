@@ -7,6 +7,7 @@ import Help from "./pages/Help";
 import EmptyStart from "./pages/EmptyStart";
 import { Spinner } from "@/components/ui/spinner";
 import FieldMap from "./components/map/FieldMap";
+import RequireAuth from "./components/RequireAuth";
 import {
   GetField,
   JoinField,
@@ -44,13 +45,62 @@ export default function App() {
           <Route path="/help" element={<Help />} />
           <Route path="/fieldmap" element={<FieldMap />} />
           {/* FIELD ROUTES */}
-          <Route path="/fields/join" element={<JoinField />} />
-          <Route path="/fields/new" element={<NewField />} />
-          <Route path="/fields/:id" element={<GetField />} />
-          <Route path="/fields/:id/settings" element={<FieldSettings />} />
-          <Route path="/fields/:id/timeline" element={<FieldTimeline />} />
-          <Route path="/fields/:id/trends" element={<FieldTrends />} />
-          <Route path="/fields/:id/technical" element={<FieldTechnical />} />
+<Route
+  path="/fields/join"
+  element={
+    <RequireAuth>
+      <JoinField />
+    </RequireAuth>
+  }
+/>
+<Route
+  path="/fields/new"
+  element={
+    <RequireAuth>
+      <NewField />
+    </RequireAuth>
+  }
+/>
+<Route
+  path="/fields/:id"
+  element={
+    <RequireAuth>
+      <GetField />
+    </RequireAuth>
+  }
+/>
+<Route
+  path="/fields/:id/settings"
+  element={
+    <RequireAuth>
+      <FieldSettings />
+    </RequireAuth>
+  }
+/>
+<Route
+  path="/fields/:id/timeline"
+  element={
+    <RequireAuth>
+      <FieldTimeline />
+    </RequireAuth>
+  }
+/>
+<Route
+  path="/fields/:id/trends"
+  element={
+    <RequireAuth>
+      <FieldTrends />
+    </RequireAuth>
+  }
+/>
+<Route
+  path="/fields/:id/technical"
+  element={
+    <RequireAuth>
+      <FieldTechnical />
+    </RequireAuth>
+  }
+/>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
