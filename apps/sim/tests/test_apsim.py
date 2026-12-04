@@ -23,6 +23,7 @@ def test_run_season_returns_one_row_per_day_of_the_season() -> None:
 
     # 3. Compare against a pd.Timestamp, since the column was converted
     assert df["date"].iloc[0] == pd.Timestamp("2025-10-1")
+    assert (df["date"].diff().dropna() == pd.Timedelta(days=1)).all()
     assert df["stage"].iloc[0] == "Sowing"
     assert df["stage"].iloc[-1] == "HarvestRipe"
 
