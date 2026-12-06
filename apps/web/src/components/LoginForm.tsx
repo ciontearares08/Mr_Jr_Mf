@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate, type Location } from "react-router-dom";
 import { cn } from "cn";
 
 import { Button } from "@/components/ui/button";
@@ -18,16 +18,17 @@ import {
   FieldSeparator,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { AuthError, apiFetch, login } from "@/services/auth";
+import type { components } from "@/shared/api-types";
 
-interface FieldSummary {
-  id: string | number;
-}
+type FieldRead = components["schemas"]["FieldRead"];
 
 export function LoginForm({
   className,
   ...props
 }: React.ComponentProps<"div">) {
   const navigate = useNavigate();
+  const location = useLocation();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -38,55 +39,42 @@ export function LoginForm({
     setError(null);
     setLoading(true);
 
+    // services/auth.ts posts to /auth/token, keeps the access token in memory
+    // and gets the refresh cookie (SM-04). Nothing goes in localStorage.
     try {
-      const loginRes = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
-      });
-
-      if (!loginRes.ok) {
-        const errData = await loginRes.json().catch(() => null);
-        throw new Error(
-          errData?.detail || errData?.message || "Invalid email or password.",
-        );
-      }
-
-      const authData = await loginRes.json();
-      const token: string | undefined =
-        authData?.access_token ?? authData?.token;
-
-      if (!token) {
-        throw new Error("Login succeeded but no token was returned.");
-      }
-
-      localStorage.setItem("token", token);
-
-      const fieldsRes = await fetch("/api/fields", {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
-
-      if (!fieldsRes.ok) {
-        navigate("/start", { replace: true });
-        return;
-      }
-
-      const fieldsPayload = await fieldsRes.json();
-      const fields: FieldSummary[] = Array.isArray(fieldsPayload)
-        ? fieldsPayload
-        : Array.isArray(fieldsPayload?.fields)
-          ? fieldsPayload.fields
-          : [];
-
-      if (fields.length === 0) {
-        navigate("/start", { replace: true });
-      } else {
-        navigate(`/fields/${fields[0].id}`, { replace: true });
-      }
+      await login(email, password);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to sign in.");
+      setError(
+        err instanceof AuthError
+          ? err.message
+          : "Could not reach the server. Try again.",
+      );
+      setLoading(false);
+      return;
+    }
+
+    // Back to the page the user tried to open, if RequireAuth sent them here
+    const from = (location.state as { from?: Location } | null)?.from;
+    if (from) {
+      navigate(`${from.pathname}${from.search}`, { replace: true });
+      return;
+    }
+
+    // Otherwise: the empty start page without fields, else the first field
+    try {
+      const response = await apiFetch("/fields");
+      if (!response.ok) {
+        throw new Error(`GET /fields answered ${response.status}`);
+      }
+      const fields = (await response.json()) as FieldRead[];
+      navigate(fields.length === 0 ? "/start" : `/fields/${fields[0].id}`, {
+        replace: true,
+      });
+    } catch {
+      // Not /start: a user with fields would be told to create their first one
+      setError(
+        "You are logged in, but your fields could not be loaded. Try again.",
+      );
     } finally {
       setLoading(false);
     }
