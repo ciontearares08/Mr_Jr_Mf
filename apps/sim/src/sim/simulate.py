@@ -73,17 +73,23 @@ def run_members(request: SimulateRequest) -> list[MemberResult]:
                 continue
             met_paths[member.season] = path
 
-        if not _one_ensemble_at_a_time.acquire(timeout=LOCK_WAIT_SECONDS):
-            raise SimBusy(
-                f"The sim was busy with another ensemble for more than "
-                f"{LOCK_WAIT_SECONDS} s."
-            )
-        try:
-            # Started inside the lock: waiting for another ensemble is not run time
+        if not met_paths:
+            # Every member failed before APSIM: answer with their errors at
+            # once, without waiting for another ensemble
+            seasons: dict[str, SeasonResult | Exception] = {}
             started = time.perf_counter()
-            seasons = _run_or_fail_all(met_paths, request.sowing_date, window)
-        finally:
-            _one_ensemble_at_a_time.release()
+        else:
+            if not _one_ensemble_at_a_time.acquire(timeout=LOCK_WAIT_SECONDS):
+                raise SimBusy(
+                    f"The sim was busy with another ensemble for more than "
+                    f"{LOCK_WAIT_SECONDS} s."
+                )
+            try:
+                # Started inside the lock: waiting for another ensemble is not run time
+                started = time.perf_counter()
+                seasons = _run_or_fail_all(met_paths, request.sowing_date, window)
+            finally:
+                _one_ensemble_at_a_time.release()
         runtime_ms = _milliseconds_since(started)
 
     return [
