@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, Outlet } from "react-router-dom";
 import { lazy, Suspense } from "react";
 import MainLayout from "./components/MainLayout";
 import Landing from "./pages/Landing";
@@ -7,6 +7,7 @@ import Help from "./pages/Help";
 import EmptyStart from "./pages/EmptyStart";
 import { Spinner } from "@/components/ui/spinner";
 import FieldMap from "./components/map/FieldMap";
+import RequireAuth from "./components/RequireAuth";
 import {
   GetField,
   JoinField,
@@ -43,14 +44,22 @@ export default function App() {
           />
           <Route path="/help" element={<Help />} />
           <Route path="/fieldmap" element={<FieldMap />} />
-          {/* FIELD ROUTES */}
-          <Route path="/fields/join" element={<JoinField />} />
-          <Route path="/fields/new" element={<NewField />} />
-          <Route path="/fields/:id" element={<GetField />} />
-          <Route path="/fields/:id/settings" element={<FieldSettings />} />
-          <Route path="/fields/:id/timeline" element={<FieldTimeline />} />
-          <Route path="/fields/:id/trends" element={<FieldTrends />} />
-          <Route path="/fields/:id/technical" element={<FieldTechnical />} />
+          {/* FIELD ROUTES: all need a login (S4-45) */}
+          <Route
+            element={
+              <RequireAuth>
+                <Outlet />
+              </RequireAuth>
+            }
+          >
+            <Route path="/fields/join" element={<JoinField />} />
+            <Route path="/fields/new" element={<NewField />} />
+            <Route path="/fields/:id" element={<GetField />} />
+            <Route path="/fields/:id/settings" element={<FieldSettings />} />
+            <Route path="/fields/:id/timeline" element={<FieldTimeline />} />
+            <Route path="/fields/:id/trends" element={<FieldTrends />} />
+            <Route path="/fields/:id/technical" element={<FieldTechnical />} />
+          </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
