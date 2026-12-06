@@ -24,15 +24,30 @@ logger = logging.getLogger(__name__)
 # One ensemble at a time. APSIM already uses every CPU for one ensemble, so a
 # second one at the same time would only make both slower and need twice the
 # memory. FastAPI runs this sync code in a thread pool, so a thread lock is
-# enough as long as the service runs one uvicorn process.
+# enough as long as the service runs one uvicorn process (no --workers above 1).
 _one_ensemble_at_a_time = threading.Lock()
+
+# How long a request waits while another ensemble runs. One ensemble of 10
+# seasons takes about 5-16 s, so a few requests can wait in line. After that the
+# sim answers 503 instead of holding the request, so the caller never gives up
+# on a request that the sim would still run later. The API's worker waits for
+# this plus APSIM's own limit (SIM_TIMEOUT_SECONDS in
+# apps/api/src/api/jobs/worker.py), so change both together.
+LOCK_WAIT_SECONDS = 60
+# How long a busy sim asks the caller to wait (the Retry-After header of the 503)
+BUSY_RETRY_AFTER_SECONDS = 15
+
+
+class SimBusy(RuntimeError):
+    """Another ensemble kept the sim busy for longer than LOCK_WAIT_SECONDS."""
 
 
 def run_members(request: SimulateRequest) -> list[MemberResult]:
     """Run every member of the request and return the results in request order.
 
     A member that fails gets status "failed" and an error message; the other
-    members are not affected.
+    members are not affected. Raises SimBusy when another ensemble holds the
+    sim for longer than LOCK_WAIT_SECONDS (the route answers 503).
     """
     if request.sowing_window is None:
         window = None
@@ -58,10 +73,17 @@ def run_members(request: SimulateRequest) -> list[MemberResult]:
                 continue
             met_paths[member.season] = path
 
-        with _one_ensemble_at_a_time:
+        if not _one_ensemble_at_a_time.acquire(timeout=LOCK_WAIT_SECONDS):
+            raise SimBusy(
+                f"The sim was busy with another ensemble for more than "
+                f"{LOCK_WAIT_SECONDS} s."
+            )
+        try:
             # Started inside the lock: waiting for another ensemble is not run time
             started = time.perf_counter()
             seasons = _run_or_fail_all(met_paths, request.sowing_date, window)
+        finally:
+            _one_ensemble_at_a_time.release()
         runtime_ms = _milliseconds_since(started)
 
     return [
