@@ -40,7 +40,19 @@ Flakkebjerg sandy loam from Kumar et al. 2023 Table 4. The table gives a topsoil
 | Soil evaporation dates | Summer from 1-Apr, winter from 1-Oct (northern hemisphere) |
 | Wheat lower limit (LL) | Equal to LL15                                              |
 
-`dk_soils_7layer.json` has all 7 Kumar trial soils (Rødby, Haderslev, Svenstrup, Flakkebjerg, Brønderslev, Horsens, Sæby) in the same 7 layers, with their coordinates, for choosing the nearest soil per field later (S4-35).
+`dk_soils_7layer.json` has all 7 Kumar trial soils (Rødby, Haderslev, Svenstrup, Flakkebjerg, Brønderslev, Horsens, Sæby) in the same 7 layers, with their coordinates. Its Flakkebjerg entry has exactly the values of the soil in `wheat.apsimx`.
+
+A request picks a soil with `soil_profile`, for example `"Horsens"` (S4-35). Without one, or with `"Flakkebjerg"`, the model runs with its own soil, unchanged. For another soil, `sim.soils.set_soil` writes the measured values of the file into the soil nodes and works out the rest the same way as for Flakkebjerg:
+
+| Value                                      | From                                         |
+| :----------------------------------------- | :------------------------------------------- |
+| BD, LL15, DUL, SAT, KS, sand, clay, SWCON, carbon, FInert, pH | The file                       |
+| FInert in the top two layers               | Raised where needed, so active carbon is at most 2.0 % (as in the calibration) |
+| Wheat lower limit (LL)                     | Equal to LL15                                |
+| Starting soil water                        | 60 % of plant-available water                |
+| Air-dry water                              | The model's ratio to LL15 in each layer      |
+| Silt                                       | 100 % minus sand and clay                    |
+| KL, XF, FBiom, FOM, C:N ratio, starting N  | Kept from the model (the file has no values) |
 
 ## Sowing rule
 
