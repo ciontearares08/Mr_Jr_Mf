@@ -16,7 +16,24 @@ from api.routers.jobs import router as jobs_router
 from api.routers.settings import router as settings_router
 from api.routers.stubs import router as stubs_router
 
-app = FastAPI(title="Agricultural Data API")
+
+def docs_urls(app_env: str | None) -> dict[str, str | None]:
+    """The interactive docs and the schema, only on a dev machine.
+
+    On the cloud they would list every route to anyone (S4-36 follow-up 12).
+    `make api-types` reads /openapi.json from the dev API, which has
+    APP_ENV=development in the repo's .env, so it keeps working.
+    """
+    if app_env == "development":
+        return {
+            "docs_url": "/docs",
+            "redoc_url": "/redoc",
+            "openapi_url": "/openapi.json",
+        }
+    return {"docs_url": None, "redoc_url": None, "openapi_url": None}
+
+
+app = FastAPI(title="Agricultural Data API", **docs_urls(os.getenv("APP_ENV")))
 
 
 def cors_origins(value: str) -> list[str]:
