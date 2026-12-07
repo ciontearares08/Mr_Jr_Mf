@@ -1,6 +1,6 @@
 import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, func
+from sqlalchemy import DateTime, ForeignKey, Index, String, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from api.db.base import Base
@@ -8,6 +8,16 @@ from api.db.base import Base
 
 class FieldJoinCode(Base):
     __tablename__ = "field_join_codes"
+    __table_args__ = (
+        # A field has one active code at a time: at most one row per field
+        # that is not revoked
+        Index(
+            "uq_field_join_codes_active",
+            "field_id",
+            unique=True,
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     field_id: Mapped[int] = mapped_column(
