@@ -1,0 +1,40 @@
+# Builds the two production images and pushes them to Artifact Registry (S4-36).
+# deploy/gcp/deploy.sh runs it with the substitutions filled in:
+#   gcloud builds submit . --config=deploy/cloudbuild.yaml \
+#     --substitutions=_IMAGES=europe-north1-docker.pkg.dev/PROJECT/agriculture,_TAG=abc1234
+#
+# The api image also holds the built web app, and runs the worker, the
+# migrations and the demo seed.
+substitutions:
+  _IMAGES: ""
+  _TAG: ""
+options:
+  # BuildKit, for --platform and the multi-stage Dockerfiles
+  env:
+    - DOCKER_BUILDKIT=1
+  logging: CLOUD_LOGGING_ONLY
+# The first build downloads .NET and APSIM for the sim image
+timeout: 3600s
+steps:
+  - id: api
+    name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --file=apps/api/Dockerfile
+      - --target=prod
+      - --tag=${_IMAGES}/api:${_TAG}
+      - .
+    waitFor: ["-"]
+  - id: sim
+    name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --file=apps/sim/Dockerfile
+      - --target=prod
+      - --platform=linux/amd64
+      - --tag=${_IMAGES}/sim:${_TAG}
+      - .
+    waitFor: ["-"]
+images:
+  - ${_IMAGES}/api:${_TAG}
+  - ${_IMAGES}/sim:${_TAG}
