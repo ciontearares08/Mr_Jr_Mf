@@ -1,0 +1,16 @@
+# Files Docker never needs from the repo (S4-36). The production images copy
+# code from apps/, and this keeps local junk and secrets out.
+.git
+.env
+**/.env
+# Local variants such as apps/web/.env.local: Vite would build their values into the site
+**/.env.*
+**/node_modules
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+apps/web/dist
+**/tests
+.devcontainer
+.vscode

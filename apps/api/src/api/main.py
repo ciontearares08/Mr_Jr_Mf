@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -17,9 +18,21 @@ from api.routers.stubs import router as stubs_router
 
 app = FastAPI(title="Agricultural Data API")
 
+
+def cors_origins(value: str) -> list[str]:
+    """Return the origins in a comma-separated CORS_ORIGINS value.
+
+    Locally the web app runs on another port, so it needs CORS. On the cloud
+    the API serves the web app on its own address (S4-36), so the deploy sets
+    CORS_ORIGINS to an empty value and no other site may call the API with the
+    user's cookie.
+    """
+    return [origin.strip() for origin in value.split(",") if origin.strip()]
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=cors_origins(os.getenv("CORS_ORIGINS", "http://localhost:5173")),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

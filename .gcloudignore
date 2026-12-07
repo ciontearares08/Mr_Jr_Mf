@@ -1,0 +1,8 @@
+# What `gcloud builds submit` does not upload to Cloud Build (S4-36).
+# Everything git ignores (.env, node_modules, .venv ...), plus the git history.
+.gcloudignore
+.git
+# Every .env file, also local variants such as apps/web/.env.local
+.env
+.env.*
+#!include:.gitignore

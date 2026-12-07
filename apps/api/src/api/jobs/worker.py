@@ -54,7 +54,15 @@ from api.weather.store import (
 
 logger = logging.getLogger(__name__)
 
-SIM_URL = os.getenv("SIM_URL", "http://localhost:8001")
+SIM_URL = os.getenv("SIM_URL", "http://localhost:8001").rstrip("/")
+# On Cloud Run the sim service is private (S4-36): only callers with a Google
+# ID token for its URL get in. With SIM_ID_TOKEN=true the worker fetches one
+# from the metadata server for every request. Leave it unset locally.
+SIM_ID_TOKEN = os.getenv("SIM_ID_TOKEN", "").strip().lower() in {"1", "true", "yes"}
+METADATA_IDENTITY_URL = (
+    "http://metadata.google.internal/computeMetadata/v1/instance/"
+    "service-accounts/default/identity"
+)
 
 # The time limits fit inside each other, and test_worker checks the order:
 #   the sim's wait for another ensemble + APSIM's limit < SIM_TIMEOUT_SECONDS
@@ -128,6 +136,35 @@ class TemporaryJobError(Exception):
         self.retry_after = retry_after
 
 
+def sim_auth_headers() -> dict[str, str]:
+    """Return the Authorization header for the sim service, or none locally.
+
+    The metadata server of Cloud Run signs an ID token for the worker's service
+    account, with the sim's URL as the audience. A token lasts an hour, and
+    asking for one is fast, so the worker asks for each request.
+    """
+    if not SIM_ID_TOKEN:
+        return {}
+    try:
+        response = httpx.get(
+            METADATA_IDENTITY_URL,
+            params={"audience": SIM_URL},
+            headers={"Metadata-Flavor": "Google"},
+            timeout=10,
+        )
+        response.raise_for_status()
+    except httpx.HTTPError as error:
+        # The details (metadata URL, sim URL) go to the log, not to the job's
+        # error, which the field pages show to users
+        logger.warning("No ID token for the sim service: %s", error)
+        # Temporary: the metadata server runs next to the instance and answers
+        # again after a moment, so the job is queued again (see requeue_later)
+        raise TemporaryJobError(
+            "The worker could not sign in to the sim service."
+        ) from error
+    return {"Authorization": f"Bearer {response.text.strip()}"}
+
+
 def http_sim_client(body: dict[str, Any]) -> dict[str, Any]:
     """Call POST /sim/simulate of the sim service.
 
@@ -136,9 +173,13 @@ def http_sim_client(body: dict[str, Any]) -> dict[str, Any]:
     else, including a read timeout: then APSIM may have hung, and running the
     same request again would most likely hang again.
     """
+    headers = sim_auth_headers()
     try:
         response = httpx.post(
-            f"{SIM_URL}/sim/simulate", json=body, timeout=SIM_TIMEOUT_SECONDS
+            f"{SIM_URL}/sim/simulate",
+            json=body,
+            headers=headers,
+            timeout=SIM_TIMEOUT_SECONDS,
         )
     except (httpx.ConnectError, httpx.ConnectTimeout) as error:
         # Not started yet, or restarting (docker compose up, --reload)

@@ -54,7 +54,9 @@ SESSION_LIFETIME = timedelta(days=30)
 
 REFRESH_COOKIE_NAME = "refresh_token"
 # The browser only sends the cookie to /auth/*, not with every API request.
-REFRESH_COOKIE_PATH = "/auth"
+# On the cloud the API is under /api (see api/site.py), so the deploy sets
+# REFRESH_COOKIE_PATH=/api/auth.
+REFRESH_COOKIE_PATH = os.environ.get("REFRESH_COOKIE_PATH", "/auth")
 # Browsers drop Secure cookies on plain http, except on localhost in most of them.
 # Set REFRESH_COOKIE_SECURE=false for local http setups where the cookie gets lost.
 REFRESH_COOKIE_SECURE = os.environ.get(
