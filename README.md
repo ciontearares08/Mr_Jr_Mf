@@ -78,7 +78,7 @@ The browser only talks to `agri-api`. It gets the React app and calls the API at
 
 You need the Owner role on the project, because `setup.sh` gives the service accounts their roles. Use [Cloud Shell](https://shell.cloud.google.com) in the browser. It has `gcloud`, `git` and `openssl`.
 
-1. Get the code and pick the project. The repo is private, so `git clone` asks for your GitHub user name and a token as the password. Use a read-only token with a short expiry:
+1. Get the code and pick the project. The repo is public, so `git clone` needs no GitHub sign-in:
    ```bash
    git clone https://github.com/ciontearares08/Mr_Jr_Mf.git && cd Mr_Jr_Mf
    gcloud config set project YOUR_PROJECT_ID
