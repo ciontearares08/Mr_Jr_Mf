@@ -81,6 +81,12 @@ class SimulationRun(Base):
     error: Mapped[str | None] = mapped_column(Text)
     # How often a worker took this run. A stuck run is queued again only once.
     attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # How often a temporary problem (the sim or DMI down for a moment) put the
+    # run back in the queue. Counted apart from attempts, so retries do not use
+    # up the stuck-run rule.
+    retries: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # A run that was put back after a temporary problem waits until this time
+    retry_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

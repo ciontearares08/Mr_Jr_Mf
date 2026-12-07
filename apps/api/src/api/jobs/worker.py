@@ -12,6 +12,12 @@ Run it next to the API, from apps/api:
 Several workers can run at the same time: each one locks the runs it takes
 with SELECT ... FOR UPDATE SKIP LOCKED, so no job runs twice.
 
+Temporary problems: when the sim service cannot be reached or says it is busy
+(503), or DMI does not answer, nothing is wrong with the job itself. The runs go
+back in the queue and wait a little longer each time (see requeue_later), and
+fail only after MAX_RETRIES tries. Real errors, such as an APSIM error or a
+field without weather, fail the job at once.
+
 Weather: before a job runs, the worker downloads the days the field's cell is
 missing (S4-32). It does this here and not in POST /fields, because a new cell
 needs about 11 years from DMI, and a DMI outage must not stop a field from being
@@ -24,6 +30,7 @@ replaces season_weather in S5-31.
 import datetime as dt
 import logging
 import os
+import random
 import time
 import uuid
 from collections.abc import Callable, Sequence
@@ -31,7 +38,7 @@ from typing import Any
 
 import httpx
 from geoalchemy2.shape import to_shape
-from sqlalchemy import func, insert, select
+from sqlalchemy import ColumnElement, DateTime, func, insert, or_, select
 from sqlalchemy.orm import Session
 
 from api.db.models.field import Field
@@ -48,15 +55,32 @@ from api.weather.store import (
 logger = logging.getLogger(__name__)
 
 SIM_URL = os.getenv("SIM_URL", "http://localhost:8001")
-# One ensemble of 10 seasons takes about 5 s. APSIM's own limit per run is
-# 300 s, so this only stops the worker from waiting forever.
-SIM_TIMEOUT_SECONDS = 330
+
+# The time limits fit inside each other, and test_worker checks the order:
+#   the sim's wait for another ensemble + APSIM's limit < SIM_TIMEOUT_SECONDS
+#   SIM_TIMEOUT_SECONDS is well below STUCK_AFTER
+# The sim waits this long for another ensemble, then answers 503
+# (LOCK_WAIT_SECONDS in apps/sim/src/sim/simulate.py)
+SIM_LOCK_WAIT_SECONDS = 60
+# APSIM stops after this (RUN_TIMEOUT_SECONDS in apps/sim/src/sim/apsim.py)
+APSIM_TIMEOUT_SECONDS = 300
+# So the worker never gives up on a request that the sim will still run
+SIM_TIMEOUT_SECONDS = SIM_LOCK_WAIT_SECONDS + APSIM_TIMEOUT_SECONDS + 30
 # How long the worker sleeps when no job is queued
 POLL_SECONDS = 2.0
 # A run that is still running after this was taken by a worker that stopped
 STUCK_AFTER = dt.timedelta(minutes=15)
 # A stuck run is queued again once. The second time it fails.
 MAX_ATTEMPTS = 2
+
+# A job that keeps hitting a temporary problem fails after this many retries
+MAX_RETRIES = 5
+# The wait before each retry doubles: 15, 30, 60, 120, 120 s, about 6 minutes
+# in all. That covers a restart of the sim container or a short DMI outage.
+RETRY_FIRST_WAIT_SECONDS = 15
+RETRY_MAX_WAIT_SECONDS = 120
+# HTTP answers that mean "not now" rather than "this request is wrong"
+TEMPORARY_STATUSES = {429, 502, 503}
 # How many of the oldest queued jobs a worker tries before it gives up
 CANDIDATE_JOBS = 10
 # The last day of weather a job needs: the end of the replayed 2025/26 season
@@ -91,19 +115,66 @@ class JobError(Exception):
     """The job cannot run. Every run of the job fails with this message."""
 
 
+class TemporaryJobError(Exception):
+    """The job cannot run right now, but nothing is wrong with it.
+
+    For example the sim service is restarting or busy, or DMI does not answer.
+    The runs go back in the queue (see requeue_later). retry_after is the wait
+    that the other service asked for, in seconds, if it said one.
+    """
+
+    def __init__(self, message: str, retry_after: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
 def http_sim_client(body: dict[str, Any]) -> dict[str, Any]:
-    """Call POST /sim/simulate of the sim service."""
+    """Call POST /sim/simulate of the sim service.
+
+    Raises TemporaryJobError when the sim is not reachable or busy: then APSIM
+    did not run, so trying again later is safe. Raises JobError for everything
+    else, including a read timeout: then APSIM may have hung, and running the
+    same request again would most likely hang again.
+    """
     try:
         response = httpx.post(
             f"{SIM_URL}/sim/simulate", json=body, timeout=SIM_TIMEOUT_SECONDS
         )
+    except (httpx.ConnectError, httpx.ConnectTimeout) as error:
+        # Not started yet, or restarting (docker compose up, --reload)
+        raise TemporaryJobError(
+            f"The sim service could not be reached: {error}"
+        ) from error
+    except httpx.RemoteProtocolError as error:
+        # The sim closed the connection without an answer, for example because
+        # it restarted during the request. No results came back, so run it again.
+        raise TemporaryJobError(
+            f"The sim service closed the connection: {error}"
+        ) from error
     except httpx.HTTPError as error:
         raise JobError(f"The sim service did not answer: {error}") from error
+    if response.status_code in TEMPORARY_STATUSES:
+        raise TemporaryJobError(
+            f"The sim service answered {response.status_code}: {response.text[:200]}",
+            retry_after_seconds(response),
+        )
     if response.status_code != 200:
         raise JobError(
             f"The sim service answered {response.status_code}: {response.text[:500]}"
         )
     return response.json()
+
+
+def retry_after_seconds(response: httpx.Response) -> float | None:
+    """Return the Retry-After header in seconds, or None when it has none.
+
+    The header can also be a date. The sim only sends seconds, so a date counts
+    as no header, and the worker's own wait applies.
+    """
+    try:
+        return max(0.0, float(response.headers["Retry-After"]))
+    except (KeyError, ValueError):
+        return None
 
 
 # Taking a job
@@ -125,7 +196,9 @@ def requeue_stuck_runs(db: Session, now: dt.datetime | None = None) -> int:
         .with_for_update(skip_locked=True)
     ).all()
     for run in stuck:
-        if run.attempts < MAX_ATTEMPTS:
+        # attempts also counts the takes after a temporary problem; those were
+        # not stuck, so leave them out
+        if run.attempts - run.retries < MAX_ATTEMPTS:
             run.status = RunStatus.queued
             run.started_at = None
         else:
@@ -143,8 +216,9 @@ def requeue_stuck_runs(db: Session, now: dt.datetime | None = None) -> int:
 def take_job(db: Session) -> list[SimulationRun]:
     """Take the oldest queued job: set its queued runs to running and return them.
 
-    Returns an empty list when no job is queued. Does not commit: commit right
-    away, so other workers see the runs as running.
+    Returns an empty list when no job is queued. A job that waits after a
+    temporary problem (retry_at in the future) is skipped until its time. Does
+    not commit: commit right away, so other workers see the runs as running.
 
     Row locks alone could split a job: when one worker has locked the first run
     of a job, SKIP LOCKED lets a second worker take the other runs. So a worker
@@ -153,7 +227,7 @@ def take_job(db: Session) -> list[SimulationRun]:
     """
     candidates = db.scalars(
         select(SimulationRun.job_id)
-        .where(SimulationRun.status == RunStatus.queued)
+        .where(SimulationRun.status == RunStatus.queued, ready_to_run())
         .group_by(SimulationRun.job_id)
         .order_by(func.min(SimulationRun.created_at), func.min(SimulationRun.id))
         .limit(CANDIDATE_JOBS)
@@ -165,6 +239,7 @@ def take_job(db: Session) -> list[SimulationRun]:
             select(SimulationRun)
             .where(
                 SimulationRun.job_id == job_id,
+                # All of them, also one whose retry time is a moment later
                 SimulationRun.status == RunStatus.queued,
             )
             .order_by(SimulationRun.id)
@@ -176,10 +251,16 @@ def take_job(db: Session) -> list[SimulationRun]:
             run.status = RunStatus.running
             run.started_at = func.now()
             run.attempts += 1
+            run.retry_at = None
             run.error = None
         db.flush()
         return list(runs)
     return []
+
+
+def ready_to_run() -> ColumnElement[bool]:
+    """The condition for a queued run that does not wait for a retry."""
+    return or_(SimulationRun.retry_at.is_(None), SimulationRun.retry_at <= func.now())
 
 
 def job_lock_key(job_id: uuid.UUID) -> int:
@@ -199,8 +280,8 @@ def run_job(
     """Run the taken runs of one job and store the results. Does not commit.
 
     A failed member fails only its own run. When the whole job cannot run (no
-    field, missing weather, the sim service is down), every run fails with the
-    same message.
+    field, missing weather), every run fails with the same message. When the
+    sim service is down or busy for a moment, the runs go back in the queue.
 
     `taken` is the attempts value of each run when this worker took it. Results
     are only written for runs that this worker still owns (see owned_runs).
@@ -209,6 +290,9 @@ def run_job(
     try:
         body = simulate_request(db, runs)
         response = sim(body)
+    except TemporaryJobError as error:
+        requeue_later(owned_runs(db, taken), error)
+        return
     except JobError as error:
         fail_runs(owned_runs(db, taken), str(error))
         return
@@ -284,7 +368,8 @@ def load_job_weather(
     started_at, so a long DMI download does not make the job count as stuck.
 
     Returns False when the weather could not be loaded. Then the runs are
-    failed and committed, and the job must not run.
+    failed, or queued again when DMI is down for a moment, and committed, and
+    the job must not run now.
     """
     field = db.get(Field, runs[0].field_id)
     if field is None or field.cell_id is None:
@@ -292,6 +377,11 @@ def load_job_weather(
     try:
         load_weather(db, field)
         db.commit()
+    except TemporaryJobError as error:
+        db.rollback()
+        requeue_later(owned_runs(db, taken), error)
+        db.commit()
+        return False
     except JobError as error:
         db.rollback()
         fail_runs(owned_runs(db, taken), str(error))
@@ -314,9 +404,8 @@ def load_weather(db: Session, field: Field) -> None:
     if field.wind_station_id is None:
         station = wind_station_or_none(to_shape(field.geom))
         if station is None:
-            raise JobError(
-                "The field has no DMI wind station, because DMI did not answer. "
-                "Start the simulation again when DMI is back."
+            raise TemporaryJobError(
+                "The field has no DMI wind station, because DMI did not answer."
             )
         field.wind_station_id = station
         # Keep the station even if the download fails, and do not hold the
@@ -324,7 +413,14 @@ def load_weather(db: Session, field: Field) -> None:
         db.commit()
     try:
         saved = fetch_missing(db, field.cell_id, field.wind_station_id, WEATHER_UNTIL)
-    except (*DMI_ERRORS, NoWeatherData) as error:
+    except DMI_ERRORS as error:
+        # The DMI client already retried for a few seconds, so this outage is
+        # longer. Try again in a while.
+        raise TemporaryJobError(
+            f"Could not load the weather from DMI: {error}"
+        ) from error
+    except NoWeatherData as error:
+        # DMI answered, but has no values for this cell: trying again won't help
         raise JobError(f"Could not load the weather from DMI: {error}") from error
     if saved:
         logger.info("Loaded %d days of weather for %s", saved, field.cell_id)
@@ -408,6 +504,50 @@ def fail_runs(runs: Sequence[SimulationRun], message: str) -> None:
         run.finished_at = func.clock_timestamp()
 
 
+def requeue_later(runs: Sequence[SimulationRun], error: TemporaryJobError) -> None:
+    """Put the runs of a job back in the queue after a temporary problem.
+
+    They wait before the next try (see retry_wait_seconds), so the worker does
+    not hammer a service that is down and runs other jobs in the meantime.
+    After MAX_RETRIES retries the runs fail with the reason. All runs of a job
+    get the same retry time, so the job is taken again as a whole.
+    """
+    if not runs:
+        return
+    retries = max(run.retries for run in runs)
+    if retries >= MAX_RETRIES:
+        fail_runs(
+            runs,
+            f"{str(error).rstrip('.')}. Tried {MAX_RETRIES + 1} times, so the "
+            "job stopped. Start it again later.",
+        )
+        return
+    wait = retry_wait_seconds(retries, error.retry_after)
+    logger.warning("Trying the job again in %.0f s: %s", wait, error)
+    for run in runs:
+        run.status = RunStatus.queued
+        run.started_at = None
+        run.retries = retries + 1
+        # The database clock, the same one that take_job compares with
+        run.retry_at = func.clock_timestamp(
+            type_=DateTime(timezone=True)
+        ) + dt.timedelta(seconds=wait)
+
+
+def retry_wait_seconds(retries: int, retry_after: float | None) -> float:
+    """How long to wait before the next try, after `retries` earlier retries.
+
+    The wait doubles each time, up to RETRY_MAX_WAIT_SECONDS, with up to 20%
+    random spread so that jobs which failed together do not all come back in
+    the same second. It is never shorter than what the other service asked for
+    (Retry-After), but that wish is capped too.
+    """
+    backoff = min(RETRY_FIRST_WAIT_SECONDS * 2**retries, RETRY_MAX_WAIT_SECONDS)
+    backoff *= random.uniform(0.8, 1.2)
+    asked = min(retry_after or 0.0, RETRY_MAX_WAIT_SECONDS)
+    return max(backoff, asked)
+
+
 # The loop
 
 
@@ -415,8 +555,8 @@ def work_once(db: Session, sim: SimClient = http_sim_client) -> uuid.UUID | None
     """Run the oldest queued job, if there is one, and return its job_id.
 
     Commits after taking the job, so other workers skip it, after loading the
-    weather (see load_job_weather), and with the results. No row is locked
-    while DMI or APSIM runs.
+    weather (see load_job_weather), and with the results or the retry. No row
+    is locked while DMI or APSIM runs.
     """
     requeue_stuck_runs(db)
     runs = take_job(db)
