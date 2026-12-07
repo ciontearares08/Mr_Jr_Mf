@@ -11,7 +11,6 @@ from sqlalchemy import (
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Mapped, mapped_column
 
-
 from api.db.base import Base
 from api.db.models.field_member import FieldRole
 
