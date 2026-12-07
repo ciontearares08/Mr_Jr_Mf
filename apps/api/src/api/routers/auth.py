@@ -355,8 +355,18 @@ SigningOutSession = Annotated[AuthSession, Depends(get_signing_out_session)]
 
 
 def client_ip(request: Request) -> str:
-    """The caller's address. Behind Cloud Run, uvicorn takes it from
-    X-Forwarded-For (--proxy-headers in the Dockerfile)."""
+    """The caller's address, as the proxy in front of the API saw it.
+
+    Cloud Run adds the caller's address at the end of X-Forwarded-For, after
+    any value the caller sent. The last entry is the only one a caller cannot
+    choose. Uvicorn (--forwarded-allow-ips='*' in the Dockerfile) puts the
+    first entry in request.client, so that one is not used here. Without the
+    header (make api-dev, the tests), the address of the connection is used.
+    """
+    forwarded = request.headers.get("x-forwarded-for", "")
+    last = forwarded.rsplit(",", 1)[-1].strip()
+    if last:
+        return last
     return request.client.host if request.client else "unknown"
 
 
@@ -376,9 +386,7 @@ def email_key(raw_email: str) -> str:
     status_code=status.HTTP_201_CREATED,
 )
 def register_user(data: UserCreate, request: Request, db: DbSession) -> UserRead:
-    ip = client_ip(request)
-    check(SIGNUPS_PER_IP.retry_after(ip))
-    SIGNUPS_PER_IP.hit(ip)
+    check(SIGNUPS_PER_IP.acquire(client_ip(request)))
 
     user = User(
         email=data.email,
@@ -399,18 +407,17 @@ def login(
     db: DbSession,
     refresh_token: Annotated[str | None, Cookie(alias=REFRESH_COOKIE_NAME)] = None,
 ) -> Token:
-    ip, email = client_ip(request), email_key(form.username)
-    # Checked before the password, so a blocked caller learns nothing about it
-    check(
-        LOGIN_ATTEMPTS_PER_IP.retry_after(ip),
-        LOGIN_FAILURES_PER_EMAIL.retry_after(email),
-    )
-    LOGIN_ATTEMPTS_PER_IP.hit(ip)
+    # Checked before the password, so a blocked caller learns nothing about it.
+    # The attempt counts as a failure before the password is checked, and a
+    # correct password removes it again. Requests sent at the same moment
+    # therefore cannot all pass while the slow password check runs.
+    check(LOGIN_ATTEMPTS_PER_IP.acquire(client_ip(request)))
+    email = email_key(form.username)
+    check(LOGIN_FAILURES_PER_EMAIL.acquire(email))
 
     user = authenticate_user(form.username, form.password, db)
 
     if user is None:
-        LOGIN_FAILURES_PER_EMAIL.hit(email)
         raise unauthorized("Incorrect email or password")
     LOGIN_FAILURES_PER_EMAIL.forget(email)
 

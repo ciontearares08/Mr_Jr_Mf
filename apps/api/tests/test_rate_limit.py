@@ -1,5 +1,7 @@
 """Tests for the in-memory rate limiter. No database needed."""
 
+import threading
+
 import pytest
 from fastapi import HTTPException
 
@@ -23,17 +25,29 @@ def test_the_limit_allows_up_to_limit_events_then_says_wait() -> None:
 
     for _ in range(3):
         assert limiter.retry_after("a") is None
-        limiter.hit("a")
+        assert limiter.acquire("a") is None
 
     assert limiter.retry_after("a") == 60
+    assert limiter.acquire("a") == 60
+
+
+def test_a_refused_event_is_not_counted() -> None:
+    clock = Clock()
+    limiter = RateLimiter(limit=1, window_seconds=60, clock=clock)
+    limiter.acquire("a")
+    clock.now += 30
+    assert limiter.acquire("a") == 30  # refused, so it does not extend the wait
+
+    clock.now += 30
+    assert limiter.acquire("a") is None
 
 
 def test_an_event_leaves_the_window_after_window_seconds() -> None:
     clock = Clock()
     limiter = RateLimiter(limit=2, window_seconds=60, clock=clock)
-    limiter.hit("a")
+    limiter.acquire("a")
     clock.now += 30
-    limiter.hit("a")
+    limiter.acquire("a")
 
     clock.now += 29  # the first event is 59 s old
     assert limiter.retry_after("a") == 1
@@ -41,18 +55,44 @@ def test_an_event_leaves_the_window_after_window_seconds() -> None:
     assert limiter.retry_after("a") is None
 
 
+def test_parallel_callers_cannot_pass_the_limit_together() -> None:
+    limiter = RateLimiter(limit=10, window_seconds=60)
+    start = threading.Barrier(50)
+    passed: list[bool] = []
+
+    def call() -> None:
+        start.wait()
+        passed.append(limiter.acquire("a") is None)
+
+    threads = [threading.Thread(target=call) for _ in range(50)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert passed.count(True) == 10
+
+
 def test_keys_are_counted_apart() -> None:
     limiter = RateLimiter(limit=1, window_seconds=60, clock=Clock())
-    limiter.hit("a")
+    limiter.acquire("a")
 
     assert limiter.retry_after("a") is not None
     assert limiter.retry_after("b") is None
 
 
+def test_reading_a_key_does_not_store_it() -> None:
+    limiter = RateLimiter(limit=1, window_seconds=60, clock=Clock())
+
+    limiter.retry_after("a")
+
+    assert "a" not in limiter._events
+
+
 def test_forget_clears_one_key() -> None:
     limiter = RateLimiter(limit=1, window_seconds=60, clock=Clock())
-    limiter.hit("a")
-    limiter.hit("b")
+    limiter.acquire("a")
+    limiter.acquire("b")
 
     limiter.forget("a")
 
@@ -67,12 +107,29 @@ def test_quiet_keys_are_dropped_when_there_are_too_many(
     clock = Clock()
     limiter = RateLimiter(limit=5, window_seconds=60, clock=clock)
     for key in ("a", "b", "c"):
-        limiter.hit(key)
+        limiter.acquire(key)
     clock.now += 61  # all three are quiet now
 
-    limiter.hit("d")
+    limiter.acquire("d")
 
     assert set(limiter._events) == {"d"}
+
+
+def test_the_keys_used_longest_ago_go_when_none_are_quiet(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(rate_limit, "MAX_KEYS", 10)
+    limiter = RateLimiter(limit=5, window_seconds=60, clock=Clock())
+    for number in range(10):
+        limiter.acquire(f"key{number}")
+    limiter.acquire("key0")  # used again, so now the most recent
+
+    limiter.acquire("new")
+
+    # Room for a tenth of MAX_KEYS: key1, the one used longest ago, goes
+    assert len(limiter._events) == 10
+    assert "key1" not in limiter._events
+    assert {"key0", "new"} <= set(limiter._events)
 
 
 def test_check_raises_429_with_the_longest_wait() -> None:

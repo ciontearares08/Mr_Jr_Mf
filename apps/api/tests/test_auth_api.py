@@ -563,6 +563,25 @@ def test_too_many_logins_from_one_address_are_blocked(
     assert login(client, "nobody3@example.com").status_code == 429
 
 
+def test_a_forged_forwarded_address_does_not_dodge_the_limit(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cloud Run adds the real address after what the caller sent."""
+    monkeypatch.setattr(auth.LOGIN_ATTEMPTS_PER_IP, "limit", 3)
+
+    def login_as(number: int) -> httpx.Response:
+        return client.post(
+            "/auth/token",
+            data={"username": f"nobody{number}@example.com", "password": PASSWORD},
+            headers={"X-Forwarded-For": f"10.0.0.{number}, 203.0.113.7"},
+        )
+
+    for number in range(3):
+        assert login_as(number).status_code == 401
+
+    assert login_as(3).status_code == 429
+
+
 def test_too_many_sign_ups_from_one_address_are_blocked(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

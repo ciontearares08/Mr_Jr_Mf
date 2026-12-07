@@ -13,13 +13,13 @@ Armor) would be the next step.
 import math
 import threading
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Callable
 
 from fastapi import HTTPException, status
 
-# Forget keys that have been quiet, once this many are counted, so a stream of
-# random emails or addresses cannot fill the memory
+# The most keys a limiter keeps, so a stream of random emails or addresses
+# cannot fill the memory. Past it, the keys used longest ago are dropped.
 MAX_KEYS = 10_000
 
 
@@ -35,25 +35,34 @@ class RateLimiter:
         self.limit = limit
         self.window_seconds = window_seconds
         self._clock = clock
-        self._events: dict[str, deque[float]] = {}
+        # Least recently used key first, so the oldest can be dropped
+        self._events: OrderedDict[str, deque[float]] = OrderedDict()
         self._lock = threading.Lock()
 
     def retry_after(self, key: str) -> int | None:
         """Seconds until the key may try again, or None when it may try now."""
         with self._lock:
-            events = self._recent(key, self._clock())
-            if len(events) < self.limit:
-                return None
-            # The oldest event in the window leaves it first
-            return max(1, math.ceil(events[0] + self.window_seconds - self._clock()))
+            return self._wait(self._events.get(key), self._clock())
 
-    def hit(self, key: str) -> None:
-        """Count one event for the key."""
+    def acquire(self, key: str) -> int | None:
+        """Count one event for the key if it is under the limit.
+
+        Returns None when the event was counted, else the seconds to wait. The
+        check and the count happen under one lock, so requests that arrive at
+        the same moment cannot all pass a check made before any of them counted.
+        """
         with self._lock:
             now = self._clock()
-            if len(self._events) >= MAX_KEYS:
-                self._forget_quiet_keys(now)
-            self._recent(key, now).append(now)
+            events = self._events.get(key)
+            wait = self._wait(events, now)
+            if wait is not None:
+                return wait
+            if events is None:
+                self._make_room(now)
+                events = self._events[key] = deque()
+            self._events.move_to_end(key)
+            events.append(now)
+            return None
 
     def forget(self, key: str) -> None:
         """Drop the key's events, for example after a successful login."""
@@ -64,17 +73,34 @@ class RateLimiter:
         with self._lock:
             self._events.clear()
 
-    def _recent(self, key: str, now: float) -> deque[float]:
-        """The key's events inside the window, oldest first."""
-        events = self._events.setdefault(key, deque())
+    def _wait(self, events: deque[float] | None, now: float) -> int | None:
+        """The seconds until the events fall under the limit, or None."""
+        if events is None:
+            return None
         while events and events[0] <= now - self.window_seconds:
             events.popleft()
-        return events
+        if len(events) < self.limit:
+            return None
+        # The count falls under the limit when this event leaves the window
+        leaves_last = events[len(events) - self.limit]
+        return max(1, math.ceil(leaves_last + self.window_seconds - now))
 
-    def _forget_quiet_keys(self, now: float) -> None:
+    def _make_room(self, now: float) -> None:
+        """Keep the number of keys under MAX_KEYS before a new key is added.
+
+        First drop the keys that are quiet, then the keys used longest ago.
+        Room is made for a tenth of MAX_KEYS at once, so the full scan runs at
+        most once per that many new keys, not on every request.
+        """
+        if len(self._events) < MAX_KEYS:
+            return
+        cutoff = now - self.window_seconds
         for key in list(self._events):
-            if not self._recent(key, now):
+            if not self._events[key] or self._events[key][-1] <= cutoff:
                 del self._events[key]
+        target = MAX_KEYS - max(1, MAX_KEYS // 10)
+        while len(self._events) > target:
+            self._events.popitem(last=False)
 
 
 def too_many(retry_after: int) -> HTTPException:
