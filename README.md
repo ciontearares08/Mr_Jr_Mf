@@ -58,3 +58,102 @@ Run API commands in the API devcontainer, Web commands in the Web devcontainer, 
 A pre-commit hook lints the files you stage. To skip it for one commit, run `git commit --no-verify`.
 
 On Windows without WSL you won't have `make`. Run `docker compose up` on the host, then run `make` inside the devcontainers. Run `uv` commands only inside the devcontainers, not on Windows.
+
+# Deploy
+
+The app runs on Google Cloud in `europe-north1` (Finland), chosen in S3-07. The scripts in [deploy/](deploy/) do every step, so anyone with access to the project can repeat it.
+
+| Part | Runs on | Who can reach it |
+| :--- | :------ | :--------------- |
+| Site | Cloud Run service `agri-api`: FastAPI serves the React app, and the API under `/api/` | Everyone: this is the link to share |
+| Worker | Cloud Run worker pool `agri-worker`, one instance | Nobody: it has no address |
+| Sim | Cloud Run service `agri-sim`, 2 CPUs and 2 GiB | Only the worker's service account |
+| Database | Cloud SQL `agri-db`, PostgreSQL 17 with PostGIS | Only Cloud Run, through the Cloud SQL socket |
+| Migrations | Cloud Run job `agri-migrate`, runs `alembic upgrade head` | Runs on every deploy |
+| Demo seed | Cloud Run job `agri-seed`, runs `python -m api.db.demo_seed` | Runs when you run `seed.sh` |
+
+The browser only talks to `agri-api`. It gets the React app and calls the API at `/api/...` on the same address, so the refresh cookie works. The browser would not send the cookie between two different `run.app` addresses.
+
+## First deploy
+
+You need the Owner role on the project, because `setup.sh` gives the service accounts their roles. Use [Cloud Shell](https://shell.cloud.google.com) in the browser. It has `gcloud`, `git` and `openssl`.
+
+1. Get the code and pick the project. The repo is private, so `git clone` asks for your GitHub user name and a token as the password. Use a read-only token with a short expiry:
+   ```bash
+   git clone https://github.com/ciontearares08/Mr_Jr_Mf.git && cd Mr_Jr_Mf
+   gcloud config set project YOUR_PROJECT_ID
+   ```
+2. Start a tmux session, so a disconnect does not stop a long script. If Cloud Shell disconnects, run `tmux attach -t deploy`.
+   ```bash
+   tmux new -s deploy
+   ```
+3. Set up the project once. This creates the image repository, the database, the secrets and one service account per part. It takes about 10 minutes. Run it a second time: it must skip everything.
+   ```bash
+   bash deploy/gcp/setup.sh
+   ```
+4. Make sure that the database password is not in gcloud's log. This command must print nothing:
+   ```bash
+   grep -rl postgresql+psycopg ~/.config/gcloud/logs
+   ```
+5. Build and deploy. The first build takes 10 to 20 minutes, because the sim image downloads .NET and APSIM. The last lines print the link to the app.
+   ```bash
+   bash deploy/gcp/deploy.sh
+   ```
+
+## Every later deploy
+
+Pull the code you want to deploy, then run `bash deploy/gcp/deploy.sh` again. It tags the images with the git commit, migrates the database, and deploys the sim, the site and the worker.
+
+## Demo data
+
+Run `bash deploy/gcp/seed.sh` the day before a demo, never during it. The first time, it asks for the two demo passwords (at least 12 characters) and stores them in Secret Manager. It creates the presenter, the farmer and two fields, and queues their jobs. Wait until both jobs are `done`. The first job in each DMI cell downloads years of weather, so this takes several minutes.
+
+## Check that it works
+
+```bash
+curl https://AGRI-API-URL/api/health
+curl -H "Authorization: Bearer $(gcloud auth print-identity-token)" https://AGRI-SIM-URL/sim/health
+```
+
+Both answer `{"status":"ok"}`. The sim needs the token because it is private. Without the token it answers 403. Then open the app link, register, log in, and reload the page: you must stay logged in.
+
+## Secrets
+
+The secrets are in Secret Manager, not in the repo:
+
+| Secret | Used by | Made by |
+| :----- | :------ | :------ |
+| `database-url` | Site, worker, migrations, demo seed | `setup.sh`, with a random database password |
+| `jwt-secret-key` | Site, demo seed | `setup.sh`, random |
+| `demo-presenter-password`, `demo-farmer-password` | Demo seed | `seed.sh`, typed at a hidden prompt |
+
+Each secret can only be read by the service accounts that use it. The scripts pass secrets through pipes, never as command-line arguments, because gcloud writes every argument to its log files in `~/.config/gcloud/logs`. Keep it that way when you add a secret.
+
+The DMI API needs no key. The Copernicus key comes with S6-37: create the secret `copernicus-key` as the comment in `setup.sh` shows, and add it to `--set-secrets` in `deploy.sh`.
+
+## Security in short
+
+- Each part runs as its own service account with only its own roles. The sim has no roles, and only the worker may call it.
+- The database has no authorized networks, accepts only encrypted connections, and has deletion protection.
+- Every answer of the site has security headers (`nosniff`, no framing, HSTS), and no path outside the built web app can be read.
+- The API allows no cross-site calls on the cloud, because `CORS_ORIGINS` is empty. `APP_ENV` is not set, so the dev-only database tools refuse to run.
+- The images never contain `.env` files, and the API and the sim run as a normal user, not root.
+
+## Saving credits
+
+Cloud SQL and the worker run and cost money all the time, even when nobody uses the app. The site and the sim stop on their own when idle. When you do not need the app for a few days, stop the database and delete the worker:
+
+```bash
+gcloud sql instances patch agri-db --activation-policy=NEVER
+gcloud run worker-pools delete agri-worker --region=europe-north1
+```
+
+To start again, run `gcloud sql instances patch agri-db --activation-policy=ALWAYS`, then `bash deploy/gcp/deploy.sh`, which creates the worker again. Queued jobs wait in the database meanwhile.
+
+## When something fails
+
+- If the build fails with a permission error, give the Cloud Build service account the roles `Artifact Registry Writer` and `Logs Writer` in IAM.
+- If `--allow-unauthenticated` fails with an organization policy error, the project is in an organization that blocks public services. Use a project in a personal Google account.
+- If the site or the worker cannot reach the database, read the logs with `gcloud run services logs read agri-api --region=europe-north1`. The `database-url` secret must end with `?host=/cloudsql/PROJECT:europe-north1:agri-db`.
+- If jobs stay queued, read the worker's logs in the Cloud Run console, under Worker pools, `agri-worker`.
+- If the sim logs show that it ran out of memory, raise `--memory` of the sim in `deploy.sh`. Cloud Run keeps APSIM's temporary files in memory.
