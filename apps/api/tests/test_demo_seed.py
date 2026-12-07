@@ -1,10 +1,15 @@
 """Tests for the exam demo seed. The db fixture rolls everything back after each test."""
 
+import datetime as dt
+from collections.abc import Iterator
+from contextlib import contextmanager
+
 import pytest
 from shapely.geometry import Polygon
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
+from api.db import demo_seed as demo_seed_module
 from api.db.demo_seed import (
     FARMER_EMAIL,
     FARMER_PASSWORD_ENV,
@@ -15,9 +20,9 @@ from api.db.demo_seed import (
     DemoSeedError,
     demo_seed,
 )
-from api.db.models import Field, FieldMember, FieldRole, User
+from api.db.models import AppSetting, AuthSession, Field, FieldMember, FieldRole, User
 from api.db.models.simulation import RunStatus, SimulationRun
-from api.routers.auth import authenticate_user
+from api.routers.auth import authenticate_user, start_session
 from api.weather.grid import cell_for_geometry, is_inside_dmi_grid
 
 PRESENTER_PASSWORD = "presenter password 1"
@@ -146,6 +151,77 @@ def test_a_new_password_in_the_environment_replaces_the_old_one(
 
     assert authenticate_user(FARMER_EMAIL, "a brand new password", db) is not None
     assert authenticate_user(FARMER_EMAIL, FARMER_PASSWORD, db) is None
+
+
+def test_a_new_password_ends_the_sessions_of_that_user_only(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    demo_seed(db)
+    farmer = db.scalar(select(User).where(User.email == FARMER_EMAIL))
+    presenter = db.scalar(select(User).where(User.email == PRESENTER_EMAIL))
+    start_session(farmer.id, db)
+    start_session(presenter.id, db)
+    monkeypatch.setenv(FARMER_PASSWORD_ENV, "a brand new password")
+
+    demo_seed(db)
+
+    assert sessions_of(db, farmer) == 0
+    assert sessions_of(db, presenter) == 1
+
+
+def test_the_same_password_keeps_the_sessions(db: Session) -> None:
+    demo_seed(db)
+    farmer = db.scalar(select(User).where(User.email == FARMER_EMAIL))
+    start_session(farmer.id, db)
+
+    demo_seed(db)
+
+    assert sessions_of(db, farmer) == 1
+
+
+def sessions_of(db: Session, user: User) -> int:
+    return db.scalar(
+        select(func.count())
+        .select_from(AuthSession)
+        .where(AuthSession.user_id == user.id)
+    )
+
+
+def test_new_inputs_queue_a_new_job_while_the_old_one_is_queued(
+    db: Session,
+) -> None:
+    # The old job is still queued, but its inputs are out of date: the demo
+    # date moved. Its results would be wrong, so the seed queues a new job.
+    demo_seed(db)
+    runs_before = count(db, SimulationRun)
+    setting = db.get(AppSetting, 1)
+    setting.demo_date += dt.timedelta(days=7)
+    db.flush()
+
+    demo_seed(db)
+
+    assert count(db, SimulationRun) == runs_before + len(FIELDS)
+
+
+def test_main_reports_a_missing_demo_date_without_a_traceback(
+    db: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    db.execute(delete(AppSetting))
+    users_before = count(db, User)
+
+    @contextmanager
+    def test_session() -> Iterator[Session]:
+        yield db
+
+    monkeypatch.setattr(demo_seed_module, "session_local", test_session)
+    # main() reads the repo .env; keep the passwords that the fixture set
+    monkeypatch.setattr(demo_seed_module, "load_dotenv", lambda *args: None)
+
+    assert demo_seed_module.main() == 1
+    assert "Run the migrations first" in capsys.readouterr().err
+    assert count(db, User) == users_before
 
 
 @pytest.mark.parametrize("password", [None, "", "too short"])

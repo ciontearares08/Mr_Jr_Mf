@@ -27,18 +27,17 @@ import os
 import sys
 
 from dotenv import load_dotenv
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from api.db.dev import REPO_ROOT_ENV
-from api.db.models import Field, FieldRole, User
-from api.db.models.simulation import RunStatus, SimulationRun
+from api.db.models import AuthSession, FieldRole, User
 from api.db.seed import SeedField, upsert_field, upsert_member
 from api.db.session import session_local
 from api.jobs.field_jobs import queue_field_job
 from api.routers.auth import hash_password, verify_password
 from api.schemas.user import normalize_email
-from api.settings import get_demo_date
+from api.settings import DemoDateMissingError, get_demo_date
 
 PRESENTER_EMAIL = "presenter@example.com"
 FARMER_EMAIL = "demo.farmer@example.com"
@@ -120,7 +119,9 @@ def demo_seed(db: Session) -> None:
         field = upsert_field(db, seed_field, users[seed_field.owner_email])
         upsert_member(db, field, users[seed_field.owner_email], FieldRole.owner)
         upsert_member(db, field, users[PRESENTER_EMAIL], FieldRole.viewer)
-        queue_demo_job(db, field, demo_date)
+        # Reuses a queued, running or finished job with the same inputs, and
+        # queues a new one when the inputs changed or the last job failed
+        queue_field_job(db, field, demo_date)
     db.commit()
 
 
@@ -133,27 +134,10 @@ def upsert_demo_user(db: Session, email: str, password: str) -> User:
         db.add(user)
     elif not verify_password(password, user.password_hash):
         user.password_hash = hash_password(password)
+        # Like the change-password route: a new password ends every session
+        db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
     db.flush()
     return user
-
-
-def queue_demo_job(db: Session, field: Field, demo_date: dt.date) -> None:
-    """Queue a job for the field unless one is queued or running already.
-
-    queue_field_job itself returns a finished job with the same inputs instead
-    of a new one, and queues a failed job again. It does not yet reuse a job
-    that is still queued or running, so this function checks that first.
-    """
-    busy = db.scalar(
-        select(SimulationRun.id)
-        .where(
-            SimulationRun.field_id == field.id,
-            SimulationRun.status.in_([RunStatus.queued, RunStatus.running]),
-        )
-        .limit(1)
-    )
-    if busy is None:
-        queue_field_job(db, field, demo_date)
 
 
 def main() -> int:
@@ -166,7 +150,15 @@ def main() -> int:
         return 1
 
     with session_local() as db:
-        demo_seed(db)
+        try:
+            demo_seed(db)
+        except DemoDateMissingError:
+            print(
+                "error: No demo date in app_settings. "
+                "Run the migrations first (make migrate).",
+                file=sys.stderr,
+            )
+            return 1
     print(
         f"Seeded the demo: {PRESENTER_EMAIL} and {FARMER_EMAIL}, {len(FIELDS)} fields."
     )
