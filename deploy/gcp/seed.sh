@@ -52,6 +52,7 @@ gcloud run jobs deploy "${SEED_JOB}" \
     --service-account="${API_SA}" \
     --set-cloudsql-instances="${SQL_CONNECTION}" \
     --set-secrets="DATABASE_URL=${SECRET_DATABASE_URL}:latest,JWT_SECRET_KEY=${SECRET_JWT}:latest,DEMO_PRESENTER_PASSWORD=${SECRET_DEMO_PRESENTER}:latest,DEMO_FARMER_PASSWORD=${SECRET_DEMO_FARMER}:latest" \
+    --set-env-vars="DB_POOL_SIZE=2,DB_MAX_OVERFLOW=1" \
     --command=python \
     --args=-m,api.db.demo_seed \
     --max-retries=0 \

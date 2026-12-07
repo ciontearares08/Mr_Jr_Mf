@@ -102,26 +102,39 @@ for sa in "${API_SA}" "${WORKER_SA}" "${SIM_SA}"; do
         gcloud iam service-accounts create "${sa%%@*}" --display-name="Runs ${sa%%@*}"
     fi
 done
-# A new service account takes a moment before roles can be given to it
-sleep 10
+
+# A new service account can take a minute or more before IAM knows it, and
+# until then a role binding for it fails. Run the command again until it works.
+retry() {
+    local attempt
+    for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+        if "$@" >/dev/null; then
+            return 0
+        fi
+        echo "  Not ready yet (try ${attempt} of 12), trying again in 10 s" >&2
+        sleep 10
+    done
+    echo "Gave up: $*" >&2
+    return 1
+}
 
 echo "6. Roles"
 # API and worker connect to Cloud SQL
 for sa in "${API_SA}" "${WORKER_SA}"; do
-    gcloud projects add-iam-policy-binding "${PROJECT_ID}" \
+    retry gcloud projects add-iam-policy-binding "${PROJECT_ID}" \
         --member="serviceAccount:${sa}" \
         --role=roles/cloudsql.client \
-        --condition=None >/dev/null
+        --condition=None
 done
 # Each secret only for the accounts that use it, not every secret for everyone
 for sa in "${API_SA}" "${WORKER_SA}"; do
-    gcloud secrets add-iam-policy-binding "${SECRET_DATABASE_URL}" \
+    retry gcloud secrets add-iam-policy-binding "${SECRET_DATABASE_URL}" \
         --member="serviceAccount:${sa}" \
-        --role=roles/secretmanager.secretAccessor >/dev/null
+        --role=roles/secretmanager.secretAccessor
 done
-gcloud secrets add-iam-policy-binding "${SECRET_JWT}" \
+retry gcloud secrets add-iam-policy-binding "${SECRET_JWT}" \
     --member="serviceAccount:${API_SA}" \
-    --role=roles/secretmanager.secretAccessor >/dev/null
+    --role=roles/secretmanager.secretAccessor
 # The worker's right to call the sim is given in deploy.sh, on the sim service
 
 echo "Done. Next: bash deploy/gcp/deploy.sh"
