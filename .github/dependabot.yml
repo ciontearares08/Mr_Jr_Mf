@@ -1,0 +1,23 @@
+# Weekly pull requests for new base images and GitHub Actions (S4-36 follow-up 13).
+# The Dockerfiles pin each base image by digest, so an image only changes when
+# one of these pull requests is merged. Dependabot updates the tag and the
+# digest together.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directories:
+      - /apps/api
+      - /apps/sim
+      - /apps/web
+    schedule:
+      interval: weekly
+    groups:
+      base-images:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

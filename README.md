@@ -102,7 +102,9 @@ You need the Owner role on the project, because `setup.sh` gives the service acc
 
 ## Every later deploy
 
-Pull the code you want to deploy, then run `bash deploy/gcp/deploy.sh` again. It tags the images with the git commit, migrates the database, and deploys the sim, the site and the worker.
+Pull the code you want to deploy, then run `bash deploy/gcp/deploy.sh` again. It tags the images with the git commit, migrates the database, updates the app's database user, and deploys the sim, the site and the worker.
+
+If the pull changed `deploy/gcp/setup.sh` or `config.sh`, run `bash deploy/gcp/setup.sh` first. It is safe to run again, and it gives new roles and secrets before the deploy needs them.
 
 ## Demo data
 
@@ -123,7 +125,9 @@ The secrets are in Secret Manager, not in the repo:
 
 | Secret | Used by | Made by |
 | :----- | :------ | :------ |
-| `database-url` | Site, worker, migrations, demo seed | `setup.sh`, with a random database password |
+| `database-url` | Migrations and the `agri-db-user` job (connects as `postgres`) | `setup.sh`, with a random database password |
+| `database-url-app` | Site, worker, demo seed (connects as `agri_app`) | `setup.sh`, with a random password |
+| `app-db-password` | The `agri-db-user` job, which gives `agri_app` this password | `setup.sh`, the same password as in `database-url-app` |
 | `jwt-secret-key` | Site, demo seed | `setup.sh`, random |
 | `demo-presenter-password`, `demo-farmer-password` | Demo seed | `seed.sh`, typed at a hidden prompt |
 
@@ -134,6 +138,9 @@ The DMI API needs no key. The Copernicus key comes with S6-37: create the secret
 ## Security in short
 
 - Each part runs as its own service account with only its own roles. The sim has no roles, and only the worker may call it.
+- Only the migrations connect to the database as `postgres`. The site, the worker and the demo seed connect as `agri_app`, which can read and write rows but cannot change tables, create users or install extensions. The `agri-db-user` job in `deploy.sh` keeps its rights up to date after each migration, and sends Postgres only a SCRAM hash of its password, never the password itself.
+- Cloud Build runs as `agri-build`, which may only push to the `agriculture` repository, write build logs and read the uploaded source. The source goes to a bucket in the region that deletes it after a week.
+- The base images are pinned by digest and uv by version, so a build always starts from the same files. Dependabot opens a pull request each week when a base image or a GitHub Action has a new version.
 - The database has no authorized networks, accepts only encrypted connections, and has deletion protection.
 - Every answer of the site has security headers (`nosniff`, no framing, HSTS), and no path outside the built web app can be read.
 - The API allows no cross-site calls on the cloud, because `CORS_ORIGINS` is empty. `APP_ENV` is not set, so the dev-only database tools refuse to run.
@@ -152,7 +159,8 @@ To start again, run `gcloud sql instances patch agri-db --activation-policy=ALWA
 
 ## When something fails
 
-- If the build fails with a permission error, give the Cloud Build service account the roles `Artifact Registry Writer` and `Logs Writer` in IAM.
+- If the build fails with a permission error, run `bash deploy/gcp/setup.sh` again. It gives `agri-build` its roles; new roles can take a minute or two before they work.
+- If the site or the worker logs `permission denied for table ...`, the app user has no rights on a new table yet. Run the job again: `gcloud run jobs execute agri-db-user --region=europe-north1 --wait`.
 - If `--allow-unauthenticated` fails with an organization policy error, the project is in an organization that blocks public services. Use a project in a personal Google account.
 - If the site or the worker cannot reach the database, read the logs with `gcloud run services logs read agri-api --region=europe-north1`. The `database-url` secret must end with `?host=/cloudsql/PROJECT:europe-north1:agri-db`.
 - If jobs stay queued, read the worker's logs in the Cloud Run console, under Worker pools, `agri-worker`.

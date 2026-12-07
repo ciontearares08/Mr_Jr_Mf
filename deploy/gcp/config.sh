@@ -16,20 +16,38 @@ SQL_INSTANCE="agri-db"
 SQL_TIER="db-f1-micro"
 SQL_VERSION="POSTGRES_17"
 DB_NAME="agriculture"
+# The migrations run as postgres, because they change the tables. The site,
+# the worker and the demo seed run as APP_DB_USER, which can only read and
+# write rows (made by the agri-db-user job, see apps/api/src/api/db/app_user.py).
 DB_USER="postgres"
+APP_DB_USER="agri_app"
 SQL_CONNECTION="${PROJECT_ID}:${REGION}:${SQL_INSTANCE}"
 
 # One service account per part, each with only the roles it needs:
-#   api     Cloud SQL, the database-url and jwt-secret-key secrets (serves the
-#           web app, and also runs the migrations and the demo seed)
-#   worker  Cloud SQL, the database-url secret, calling the private sim
-#   sim     none
+#   api      Cloud SQL, the database-url-app and jwt-secret-key secrets (serves
+#            the web app, and also runs the demo seed)
+#   worker   Cloud SQL, the database-url-app secret, calling the private sim
+#   sim      none
+#   migrate  Cloud SQL, the database-url (postgres) and app-db-password secrets
+#            (runs the migrations and makes the app's database user)
+#   build    pushing to the image repository, writing build logs, reading the
+#            uploaded source (Cloud Build runs as this account)
 API_SA="agri-api@${PROJECT_ID}.iam.gserviceaccount.com"
 WORKER_SA="agri-worker@${PROJECT_ID}.iam.gserviceaccount.com"
 SIM_SA="agri-sim@${PROJECT_ID}.iam.gserviceaccount.com"
+MIGRATE_SA="agri-migrate@${PROJECT_ID}.iam.gserviceaccount.com"
+BUILD_SA="agri-build@${PROJECT_ID}.iam.gserviceaccount.com"
+
+# Bucket in the region for the source that gcloud builds submit uploads. Only
+# the build account may read it.
+BUILD_BUCKET="${PROJECT_ID}-agri-build-source"
 
 # Secret Manager names
+# database-url connects as postgres (migrations only), database-url-app as
+# APP_DB_USER (site, worker, demo seed)
 SECRET_DATABASE_URL="database-url"
+SECRET_DATABASE_URL_APP="database-url-app"
+SECRET_APP_DB_PASSWORD="app-db-password"
 SECRET_JWT="jwt-secret-key"
 
 # Cloud Run names
@@ -37,6 +55,7 @@ API_SERVICE="agri-api"
 SIM_SERVICE="agri-sim"
 WORKER_POOL="agri-worker"
 MIGRATE_JOB="agri-migrate"
+DB_USER_JOB="agri-db-user"
 
 # Demo seed (S5-34)
 SECRET_DEMO_PRESENTER="demo-presenter-password"
