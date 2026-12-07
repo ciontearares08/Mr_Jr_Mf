@@ -24,3 +24,32 @@ ENV APSIM_BIN_PATH=/opt/apsim
 RUN pip install --no-cache-dir uv
 
 WORKDIR /workspace/apps/sim
+
+# Production image for Cloud Run (S4-36): the dev image with APSIM, plus the
+# code and the model files, started with uvicorn.
+# Build from the repo root: docker build -f apps/sim/Dockerfile --target prod .
+FROM dev AS prod
+ENV UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never \
+    PYTHONUNBUFFERED=1
+
+# The code keeps the repo layout: apsim.py finds models/ two folders up
+WORKDIR /workspace/apps/sim
+
+# Dependencies first, so a code change does not install them again
+COPY apps/sim/pyproject.toml apps/sim/uv.lock apps/sim/.python-version ./
+RUN uv sync --frozen --no-dev --no-install-project
+COPY apps/sim/src ./src
+COPY apps/sim/models ./models
+RUN uv sync --frozen --no-dev
+
+# Run as the image's normal user, not root. The sim writes its run files to /tmp.
+USER vscode
+
+ENV PATH="/workspace/apps/sim/.venv/bin:$PATH" \
+    PORT=8080
+
+# Cloud Run sends requests to $PORT. One uvicorn process only, never --workers:
+# the sim's lock works per process.
+CMD ["sh", "-c", "exec uvicorn sim.main:app --host 0.0.0.0 --port ${PORT}"]
