@@ -44,3 +44,17 @@ class JobSummary(BaseModel):
     )
     created_at: datetime.datetime
     finished_at: datetime.datetime | None
+
+
+class PendingJob(BaseModel):
+    """A job of the field that is newer than the results a page shows.
+
+    queued or running: the page shows older results while it runs, so poll it.
+    failed: the newest run did not work, so the page keeps the older results.
+    """
+
+    id: uuid.UUID
+    status: JobStatus
+    error: str | None = Field(description="Why the job failed, None unless failed")
+    demo_date: datetime.date | None = Field(description="The demo date it runs for")
+    created_at: datetime.datetime

@@ -11,8 +11,10 @@ import {
 import { cn } from "cn";
 import {
   canAdvanceFromStep,
+  canReachStep,
   createFieldWizardReducer,
   initialWizardState,
+  isStepComplete,
   type WizardStep,
 } from "./createFieldWizardState";
 import BoundaryStep from "./steps/BoundaryStep";
@@ -46,13 +48,16 @@ export default function CreateFieldWizard() {
         <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {STEPS.map(({ step, label }) => {
             const isCurrent = state.step === step;
-            const isCompleted = state.step > step;
+            // The same rule the reducer uses to let the user jump to a step
+            const isCompleted = !isCurrent && isStepComplete(state, step);
+            const isLocked = !canReachStep(state, step);
 
             return (
               <li key={step}>
                 <button
                   type="button"
                   aria-current={isCurrent ? "step" : undefined}
+                  disabled={isLocked}
                   onClick={() => dispatch({ type: "GO_TO_STEP", step })}
                   className={cn(
                     "flex w-full items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left text-sm transition-colors",
@@ -97,11 +102,12 @@ export default function CreateFieldWizard() {
 
         {state.step === 2 && (
           <BoundaryStep
-            geometry={state.geometry}
-            isValid={state.boundaryValid}
-            outsideDenmark={state.outsideDenmark}
+            boundary={state.boundary}
             onChange={(geometry) =>
               dispatch({ type: "SET_GEOMETRY", geometry })
+            }
+            onDraftChange={(complete) =>
+              dispatch({ type: "SET_BOUNDARY_DRAFT", complete })
             }
           />
         )}

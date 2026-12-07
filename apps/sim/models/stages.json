@@ -13,7 +13,7 @@
     "farmer_name": "Germination",
     "zadoks": 5.0,
     "show_farmer": true,
-    "note": "The seed needs moist soil to germinate, a dry seedbed delay the germination and gives an uneven crop."
+    "note": "The seed needs moist soil to germinate, a dry seedbed delays the germination and gives an uneven crop."
   },
   {
     "stage_name": "Emergence",
@@ -21,7 +21,7 @@
     "farmer_name": "Emergence",
     "zadoks": 10.0,
     "show_farmer": true,
-    "note": "Shoots begin to break the surfaceof the soil, a uniform emergence sets up an even canopy for optimal light interception."
+    "note": "Shoots begin to break the surface of the soil, a uniform emergence sets up an even canopy for optimal light interception."
   },
   {
     "stage_name": "DoubleRidge",
@@ -53,7 +53,7 @@
     "farmer_name": "Stem extension",
     "zadoks": 30.0,
     "show_farmer": true,
-    "note": "Deman in high water and nutrient uptake increase as rapid stem elongation begins, protect against lodging and early fungal diseases."
+    "note": "Demand for water and nutrient uptake increase as rapid stem elongation begins, protect against lodging and early fungal diseases."
   },
   {
     "stage_name": "FlagLeafAppearance",
@@ -69,7 +69,7 @@
     "farmer_name": "Booting",
     "zadoks": 45.0,
     "show_farmer": true,
-    "note": "The ear swells within the flag leaf sheath, critical to keep the fag leaf healthy for grain filling."
+    "note": "The ear swells within the flag leaf sheath, critical to keep the flag leaf healthy for grain filling."
   },
   {
     "stage_name": "HeadEmergence",

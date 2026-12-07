@@ -175,6 +175,30 @@ def test_login_deletes_expired_sessions_of_all_users(
 
 
 # ME
+def test_refresh_deletes_expired_sessions_of_all_users(
+    client: TestClient, sign_up: SignUp, email: str, db: Session
+) -> None:
+    """A refresh also deletes expired sessions, so they do not wait for a sign-in."""
+    sign_up()
+    old_session_id = uuid.UUID(
+        client.cookies[auth.REFRESH_COOKIE_NAME].partition(".")[0]
+    )
+    # A second user, signed in on another device, keeps refreshing
+    other = other_device(client)
+    register(other, email)
+    login(other, email)
+    old_session = db.get(AuthSession, old_session_id)
+    assert old_session is not None
+    old_session.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+    db.commit()
+
+    response = other.post("/auth/refresh")
+
+    assert response.status_code == 200, response.text
+    db.expire_all()
+    assert db.get(AuthSession, old_session_id) is None
+
+
 def test_get_current_user_me(client: TestClient, sign_up: SignUp) -> None:
     """GET /auth/me with a valid token returns 200 and the user's profile."""
     email, headers = sign_up()

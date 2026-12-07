@@ -33,20 +33,26 @@ def queue_job(
     the sowing date or window, the soil and the farmer's events. Its values must
     be JSON values or dates.
 
-    If a finished job of this field has the same inputs and seasons, nothing is
-    queued and the function returns that job's id, because the results would
-    be the same. A job is finished when every run is done, so a job with a
-    failed run is queued again.
+    If a job of this field with the same inputs and seasons is queued, running
+    or done, nothing is queued and the function returns that job's id, because
+    the results would be the same. So a page reload or a second tab does not
+    run the ensemble twice. A job with a failed run is queued again.
+
+    Two requests at the same time could both find no job and both queue one, so
+    the check and the insert run under a lock on the field and inputs that lasts
+    until the caller commits.
     """
     if not seasons:
         raise ValueError("A job needs at least one season")
     if len(set(seasons)) < len(seasons):
         raise ValueError(f"A season comes more than once: {list(seasons)}")
 
-    inputs_hash = hash_inputs({"inputs": inputs, "seasons": list(seasons)})
-    finished_job_id = find_finished_job(db, field_id, inputs_hash)
-    if finished_job_id is not None:
-        return finished_job_id
+    inputs_hash = job_hash(inputs, seasons)
+    lock_key = queue_lock_key(field_id, inputs_hash)
+    db.execute(select(func.pg_advisory_xact_lock(lock_key)))
+    reusable_job_id = find_reusable_job(db, field_id, inputs_hash)
+    if reusable_job_id is not None:
+        return reusable_job_id
 
     job_id = uuid.uuid4()
     # The same conversion as the hash, so a date is stored as "2026-03-15"
@@ -67,8 +73,12 @@ def queue_job(
     return job_id
 
 
-def find_finished_job(db: Session, field_id: int, inputs_hash: str) -> uuid.UUID | None:
-    """Return the newest job of the field with these inputs whose runs are all done."""
+def find_reusable_job(db: Session, field_id: int, inputs_hash: str) -> uuid.UUID | None:
+    """Return the newest job of the field with these inputs that has no failed run.
+
+    That is a job whose runs are queued, running or done. A stuck run counts
+    too: the worker queues it again or fails it (see requeue_stuck_runs).
+    """
     return db.scalar(
         select(SimulationRun.job_id)
         .where(
@@ -76,10 +86,25 @@ def find_finished_job(db: Session, field_id: int, inputs_hash: str) -> uuid.UUID
             SimulationRun.inputs_hash == inputs_hash,
         )
         .group_by(SimulationRun.job_id)
-        .having(func.bool_and(SimulationRun.status == RunStatus.done))
+        .having(func.bool_and(SimulationRun.status != RunStatus.failed))
         .order_by(func.max(SimulationRun.created_at).desc())
         .limit(1)
     )
+
+
+def queue_lock_key(field_id: int, inputs_hash: str) -> int:
+    """Return the advisory lock key for queueing these inputs on this field.
+
+    The worker locks jobs by job_id (see api.jobs.worker.job_lock_key). Both
+    keys are 64-bit hashes, so they do not collide in practice.
+    """
+    digest = hashlib.sha256(f"queue:{field_id}:{inputs_hash}".encode()).digest()
+    return int.from_bytes(digest[:8], "big", signed=True)
+
+
+def job_hash(inputs: Mapping[str, object], seasons: Sequence[str]) -> str:
+    """Return the inputs_hash of a job with these inputs and seasons."""
+    return hash_inputs({"inputs": inputs, "seasons": list(seasons)})
 
 
 def hash_inputs(inputs: Mapping[str, object]) -> str:

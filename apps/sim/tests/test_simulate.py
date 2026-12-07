@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from sim import simulate
 from sim.main import app
 
 client = TestClient(app)
@@ -178,3 +179,44 @@ def test_a_failed_member_before_apsim_has_no_run_time() -> None:
 
     assert good["runtime_ms"] > 0
     assert failed["runtime_ms"] == 0
+
+
+# The tests below do not run APSIM
+
+
+def test_a_busy_sim_answers_503_with_retry_after(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(simulate, "LOCK_WAIT_SECONDS", 0.1)
+    # This test holds the lock, as a running ensemble would. The request runs
+    # in another thread of the test client, so it has to wait for it.
+    simulate._one_ensemble_at_a_time.acquire()
+    try:
+        response = client.post("/sim/simulate", json=request_body())
+    finally:
+        simulate._one_ensemble_at_a_time.release()
+
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == str(simulate.BUSY_RETRY_AFTER_SECONDS)
+    assert "busy" in response.json()["detail"]
+
+
+def test_the_lock_is_free_again_after_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def crash(*args, **kwargs):
+        raise RuntimeError("something nobody foresaw")
+
+    # _run_or_fail_all catches APSIM errors itself, so break it one level up
+    monkeypatch.setattr(simulate, "_run_or_fail_all", crash)
+
+    with pytest.raises(RuntimeError, match="nobody foresaw"):
+        client.post("/sim/simulate", json=request_body())
+
+    assert simulate._one_ensemble_at_a_time.acquire(blocking=False)
+    simulate._one_ensemble_at_a_time.release()
+
+
+def test_an_unknown_soil_profile_is_rejected_before_apsim_runs() -> None:
+    response = client.post("/sim/simulate", json=request_body(soil_profile="Mars"))
+
+    assert response.status_code == 422
+    assert "Horsens" in response.text

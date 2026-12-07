@@ -5,6 +5,8 @@ returns a canned response.
 """
 
 import datetime as dt
+import re
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -18,6 +20,7 @@ from api.db.models.simulation import RunStatus, SimulationDaily, SimulationRun
 from api.db.models.weather_daily import WeatherDaily
 from api.jobs import worker
 from api.jobs.queue import queue_job
+from api.weather.dmi import NoWeatherData
 
 CELL = "10km_test_1"
 SEASON = "2025/26"
@@ -34,7 +37,7 @@ def no_other_jobs(db: Session) -> None:
     db.execute(
         update(SimulationRun)
         .where(SimulationRun.status.in_([RunStatus.queued, RunStatus.running]))
-        .values(status=RunStatus.failed)
+        .values(status=RunStatus.failed, error="Failed by the test setup")
     )
 
 
@@ -355,7 +358,7 @@ def test_the_worker_loads_missing_weather_before_the_run(
     assert field.wind_station_id == "06180"
 
 
-def test_a_dmi_error_fails_the_job_with_a_clear_message(
+def test_a_dmi_outage_queues_the_job_again(
     db: Session, field: Field, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     queue_job(db, field.id, [SEASON], INPUTS)
@@ -369,12 +372,32 @@ def test_a_dmi_error_fails_the_job_with_a_clear_message(
     worker.work_once(db, sim)
 
     [run] = runs_of(db, field)
-    assert run.status == RunStatus.failed
-    assert run.error == "Could not load the weather from DMI: connection refused"
+    assert run.status == RunStatus.queued
+    assert run.retries == 1
+    assert run.retry_at is not None
     assert sim.requests == []
 
 
-def test_a_field_without_a_wind_station_fails_while_dmi_is_down(
+def test_dmi_without_values_for_the_cell_fails_the_job_at_once(
+    db: Session, field: Field, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    queue_job(db, field.id, [SEASON], INPUTS)
+
+    def dmi_has_no_values(db, cell_id, wind_station_id, until):
+        raise NoWeatherData("DMI has no rain for 10km_test_1")
+
+    monkeypatch.setattr(worker, "fetch_missing", dmi_has_no_values)
+
+    worker.work_once(db, FakeSim())
+
+    [run] = runs_of(db, field)
+    assert run.status == RunStatus.failed
+    assert run.error == (
+        "Could not load the weather from DMI: DMI has no rain for 10km_test_1"
+    )
+
+
+def test_a_field_without_a_wind_station_waits_while_dmi_is_down(
     db: Session, field: Field, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     queue_job(db, field.id, [SEASON], INPUTS)
@@ -383,8 +406,8 @@ def test_a_field_without_a_wind_station_fails_while_dmi_is_down(
     worker.work_once(db, FakeSim())
 
     [run] = runs_of(db, field)
-    assert run.status == RunStatus.failed
-    assert "no DMI wind station" in run.error
+    assert run.status == RunStatus.queued
+    assert run.retries == 1
 
 
 def test_results_are_dropped_for_a_run_another_worker_took_over(
@@ -481,3 +504,191 @@ def test_the_download_time_does_not_count_toward_stuck(
     # take_job set started_at to the start of the transaction, the same as
     # created_at here. After the weather, it is renewed to the real time.
     assert started_at > created_at
+
+
+# Temporary problems (PR B)
+
+
+def sim_is_restarting(body: dict[str, Any]) -> dict[str, Any]:
+    raise worker.TemporaryJobError("The sim service could not be reached: refused")
+
+
+def test_a_temporary_sim_problem_queues_the_job_again_with_a_wait(
+    db: Session, field: Field
+) -> None:
+    add_season_weather(db)
+    job_id = queue_job(db, field.id, [SEASON], INPUTS)
+
+    assert worker.work_once(db, sim_is_restarting) == job_id
+
+    [run] = runs_of(db, field)
+    assert run.status == RunStatus.queued
+    assert run.retries == 1
+    assert run.started_at is None
+    assert run.error is None
+    # The first wait is 15 s, give or take the 20% spread
+    wait = (run.retry_at - dt.datetime.now(dt.UTC)).total_seconds()
+    assert 10 < wait <= 18
+
+
+def test_a_job_waiting_for_its_retry_is_skipped_until_its_time(
+    db: Session, field: Field
+) -> None:
+    add_season_weather(db)
+    job_id = queue_job(db, field.id, [SEASON], INPUTS)
+    worker.work_once(db, sim_is_restarting)
+    sim = FakeSim()
+
+    # Still waiting: the worker does not call the sim again
+    assert worker.work_once(db, sim) is None
+    assert sim.requests == []
+
+    [run] = runs_of(db, field)
+    run.retry_at = dt.datetime.now(dt.UTC) - dt.timedelta(minutes=1)
+    db.flush()
+
+    # Its time has come, and the sim is back
+    assert worker.work_once(db, sim) == job_id
+    db.refresh(run)
+    assert run.status == RunStatus.done
+    assert run.attempts == 2
+    assert run.retry_at is None
+
+
+def test_a_job_fails_after_max_retries(db: Session, field: Field) -> None:
+    add_season_weather(db)
+    queue_job(db, field.id, [SEASON], INPUTS)
+    [run] = runs_of(db, field)
+    run.retries = worker.MAX_RETRIES
+    db.flush()
+
+    worker.work_once(db, sim_is_restarting)
+
+    db.refresh(run)
+    assert run.status == RunStatus.failed
+    assert run.error == (
+        "The sim service could not be reached: refused. "
+        f"Tried {worker.MAX_RETRIES + 1} times, so the job stopped. "
+        "Start it again later."
+    )
+
+
+def test_retries_do_not_use_up_the_stuck_run_rule(db: Session, field: Field) -> None:
+    queue_job(db, field.id, [SEASON], INPUTS)
+    [run] = runs_of(db, field)
+    now = dt.datetime.now(dt.UTC)
+    # Taken twice, but the first take ended in a temporary problem
+    run.status = RunStatus.running
+    run.attempts = 2
+    run.retries = 1
+    run.started_at = now - dt.timedelta(minutes=16)
+    db.flush()
+
+    assert worker.requeue_stuck_runs(db, now) == 1
+
+    assert run.status == RunStatus.queued
+
+
+def sim_answer(status_code: int, **kwargs: Any) -> httpx.Response:
+    request = httpx.Request("POST", f"{worker.SIM_URL}/sim/simulate")
+    return httpx.Response(status_code, request=request, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("outcome", "error_type"),
+    [
+        pytest.param(
+            httpx.ConnectError("refused"), worker.TemporaryJobError, id="refused"
+        ),
+        pytest.param(
+            httpx.ConnectTimeout("timed out"),
+            worker.TemporaryJobError,
+            id="connect timeout",
+        ),
+        pytest.param(
+            httpx.RemoteProtocolError("closed"),
+            worker.TemporaryJobError,
+            id="restarted",
+        ),
+        pytest.param(sim_answer(503, text="busy"), worker.TemporaryJobError, id="503"),
+        pytest.param(
+            sim_answer(502, text="bad gateway"), worker.TemporaryJobError, id="502"
+        ),
+        pytest.param(
+            httpx.ReadTimeout("timed out"), worker.JobError, id="read timeout"
+        ),
+        pytest.param(sim_answer(500, text="boom"), worker.JobError, id="500"),
+        pytest.param(sim_answer(422, text="bad request"), worker.JobError, id="422"),
+    ],
+)
+def test_the_sim_client_tells_temporary_problems_from_real_ones(
+    monkeypatch: pytest.MonkeyPatch, outcome: Any, error_type: type[Exception]
+) -> None:
+    def post(*args: Any, **kwargs: Any) -> httpx.Response:
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(worker.httpx, "post", post)
+
+    with pytest.raises(error_type):
+        worker.http_sim_client({})
+
+
+def test_the_sim_client_reads_retry_after(monkeypatch: pytest.MonkeyPatch) -> None:
+    answer = sim_answer(503, text="busy", headers={"Retry-After": "15"})
+    monkeypatch.setattr(worker.httpx, "post", lambda *args, **kwargs: answer)
+
+    with pytest.raises(worker.TemporaryJobError) as error:
+        worker.http_sim_client({})
+
+    assert error.value.retry_after == 15
+
+
+@pytest.mark.parametrize(
+    ("retries", "retry_after", "wait"),
+    [
+        (0, None, 15),
+        (1, None, 30),
+        (2, None, 60),
+        (3, None, 120),
+        (4, None, 120),
+        (0, 45, 45),  # the sim asked for longer
+        (0, 3600, 120),  # but never longer than the cap
+    ],
+)
+def test_the_wait_doubles_up_to_a_cap(
+    monkeypatch: pytest.MonkeyPatch,
+    retries: int,
+    retry_after: float | None,
+    wait: float,
+) -> None:
+    monkeypatch.setattr(worker.random, "uniform", lambda low, high: 1.0)
+
+    assert worker.retry_wait_seconds(retries, retry_after) == wait
+
+
+def test_the_time_limits_fit_inside_each_other() -> None:
+    """The worker waits longer than the sim can take, and a run counts as stuck
+    only well after that. The sim's own limits must match the worker's copy."""
+    assert worker.SIM_TIMEOUT_SECONDS > (
+        worker.SIM_LOCK_WAIT_SECONDS + worker.APSIM_TIMEOUT_SECONDS
+    )
+    assert worker.SIM_TIMEOUT_SECONDS * 2 < worker.STUCK_AFTER.total_seconds()
+
+    sim_src = Path(__file__).resolve().parents[2] / "sim" / "src" / "sim"
+    assert sim_constant(sim_src / "simulate.py", "LOCK_WAIT_SECONDS") == (
+        worker.SIM_LOCK_WAIT_SECONDS
+    )
+    assert sim_constant(sim_src / "apsim.py", "RUN_TIMEOUT_SECONDS") == (
+        worker.APSIM_TIMEOUT_SECONDS
+    )
+
+
+def sim_constant(path: Path, name: str) -> int:
+    """Read `NAME = 123` from a sim file. The API cannot import the sim package."""
+    match = re.search(
+        rf"^{name} = (\d+)$", path.read_text(encoding="utf-8"), re.MULTILINE
+    )
+    assert match, f"{name} not found in {path}"
+    return int(match.group(1))

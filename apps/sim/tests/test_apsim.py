@@ -1,10 +1,11 @@
 import datetime as dt
+import json
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
-from sim.apsim import ApsimError, run_season, run_seasons
+from sim.apsim import MODEL_PATH, ApsimError, run_season, run_seasons
 
 WEATHER_PATH = Path(__file__).parent / "fixtures" / "Copenhagen_2025-26.met"
 
@@ -23,6 +24,7 @@ def test_run_season_returns_one_row_per_day_of_the_season() -> None:
 
     # 3. Compare against a pd.Timestamp, since the column was converted
     assert df["date"].iloc[0] == pd.Timestamp("2025-10-1")
+    assert (df["date"].diff().dropna() == pd.Timedelta(days=1)).all()
     assert df["stage"].iloc[0] == "Sowing"
     assert df["stage"].iloc[-1] == "HarvestRipe"
 
@@ -33,6 +35,11 @@ def test_run_season_returns_one_row_per_day_of_the_season() -> None:
     assert [f"paw_{n}" for n in range(1, 8)] == [
         c for c in df.columns if c.startswith("paw_")
     ]
+    stages = json.loads((MODEL_PATH.parent / "stages.json").read_text(encoding="utf-8"))
+    known = {stage["apsim_stage"] for stage in stages if stage["apsim_stage"]}
+    reported = {stage for stage in df["stage"].dropna() if stage}
+    missing = reported - known
+    assert not missing, f"Add these stages to apps/sim/models/stages.json: {missing}"
 
 
 def test_run_season_reports_soil_water_in_mm_and_the_stem_count() -> None:
@@ -145,3 +152,34 @@ def test_run_season_rejects_sowing_dates_outside_the_weather_file() -> None:
 
     with pytest.raises(ValueError, match="outside the weather file"):
         run_season(weather_path=WEATHER_PATH, sowing_date=sowing)
+
+
+def test_peak_lai_is_in_the_range_of_danish_wheat() -> None:
+    # S4-35: a full season on the model's own soil (Flakkebjerg) reaches a peak
+    # LAI of 4 to 7. The calibration trials reach up to 7.5 at high N (see
+    # models/README.md), so a little room is left above 7.
+    df = run_season(weather_path=WEATHER_PATH, sowing_date=dt.date(2025, 10, 1)).rows
+
+    assert 4.0 <= df["lai"].max() <= 7.5
+
+
+def test_run_season_runs_with_another_soil() -> None:
+    sowing = dt.date(2025, 10, 1)
+    flakkebjerg = run_season(weather_path=WEATHER_PATH, sowing_date=sowing).rows
+    horsens = run_season(
+        weather_path=WEATHER_PATH, sowing_date=sowing, soil_profile="Horsens"
+    ).rows
+
+    assert horsens["stage"].iloc[-1] == "HarvestRipe"
+    # Horsens holds more plant-available water than Flakkebjerg (34.5 mm
+    # against 25.5 mm in the top layer), so the soil water differs at sowing
+    assert horsens["paw_1"].iloc[0] != flakkebjerg["paw_1"].iloc[0]
+
+
+def test_run_season_rejects_an_unknown_soil() -> None:
+    with pytest.raises(ValueError, match="Unknown soil profile"):
+        run_season(
+            weather_path=WEATHER_PATH,
+            sowing_date=dt.date(2025, 10, 1),
+            soil_profile="Mars",
+        )

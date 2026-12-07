@@ -124,6 +124,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/fields/{field_id}/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Queue Field Job Again
+         * @description Queue the field's job for today's demo date again, for example after it failed.
+         *
+         *     A job fails for good when DMI is down (no wind station, no weather) or the
+         *     sim service cannot be reached, and nothing retries it by itself. Only an
+         *     owner may start it again. Safe to call twice: when a job with the same
+         *     inputs is queued, running or done, that job comes back and nothing new is
+         *     queued (see api.jobs.queue).
+         */
+        post: operations["queue_field_job_again_fields__field_id__jobs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/fields/{field_id}/runs": {
         parameters: {
             query?: never;
@@ -717,6 +743,8 @@ export interface components {
             summary: components["schemas"]["HealthSummary"] | null;
             /** @description None until S6-37 */
             satellite: components["schemas"]["Satellite"] | null;
+            /** @description The field's newest job when it is newer than these results: poll it while it is queued or running, show its error when it failed. None when these results are from the newest job. */
+            pending_job?: components["schemas"]["PendingJob"] | null;
         };
         /** PasswordChange */
         PasswordChange: {
@@ -724,6 +752,36 @@ export interface components {
             current_password: string;
             /** New Password */
             new_password: string;
+        };
+        /**
+         * PendingJob
+         * @description A job of the field that is newer than the results a page shows.
+         *
+         *     queued or running: the page shows older results while it runs, so poll it.
+         *     failed: the newest run did not work, so the page keeps the older results.
+         */
+        PendingJob: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            status: components["schemas"]["JobStatus"];
+            /**
+             * Error
+             * @description Why the job failed, None unless failed
+             */
+            error: string | null;
+            /**
+             * Demo Date
+             * @description The demo date it runs for
+             */
+            demo_date: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /**
          * Rating
@@ -766,7 +824,14 @@ export interface components {
                 number
             ][];
         };
-        /** Sowing */
+        /**
+         * Sowing
+         * @description The sowing card.
+         *
+         *     Three shapes are valid: sown on a date, planned on a date, or planned in a
+         *     window (with or without a predicted date). The fields table has the same
+         *     rule for the farmer's input (ck_fields_sowing_date_or_window).
+         */
         Sowing: {
             status: components["schemas"]["SowingStatus"];
             /**
@@ -882,6 +947,8 @@ export interface components {
              * @description All stages in season order
              */
             stages: components["schemas"]["TimelineStage"][];
+            /** @description The field's newest job when it is newer than these results: poll it while it is queued or running, show its error when it failed. None when these results are from the newest job. */
+            pending_job?: components["schemas"]["PendingJob"] | null;
         };
         /** TimelineDay */
         TimelineDay: {
@@ -1292,6 +1359,37 @@ export interface operations {
             header?: never;
             path: {
                 job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    queue_field_job_again_fields__field_id__jobs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                field_id: number;
             };
             cookie?: never;
         };

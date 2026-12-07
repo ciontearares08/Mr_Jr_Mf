@@ -5,7 +5,6 @@ routes sum the runs up, so the web app can poll a new field's first job and
 show the past runs on the technical page.
 """
 
-import datetime
 import uuid
 from collections.abc import Sequence
 
@@ -14,37 +13,17 @@ from sqlalchemy import func, select
 
 from api.auth.permissions import require_role
 from api.db.models.field_member import FieldRole
-from api.db.models.simulation import RunStatus, SimulationRun
+from api.db.models.simulation import SimulationRun
+from api.jobs.field_jobs import queue_field_job
+from api.jobs.status import demo_date_of, finished_at, job_error, job_status
 from api.routers.auth import CurrentUser, DbSession
-from api.schemas.job import JobRead, JobStatus, JobSummary
+from api.schemas.job import JobRead, JobSummary
+from api.settings import get_demo_date
 
 router = APIRouter(tags=["jobs"])
 
 # How many jobs the run history shows
 HISTORY_LENGTH = 20
-
-
-def job_status(runs: Sequence[SimulationRun]) -> JobStatus:
-    statuses = {run.status for run in runs}
-    if RunStatus.running in statuses:
-        return JobStatus.running
-    if RunStatus.queued in statuses:
-        return JobStatus.queued
-    if statuses == {RunStatus.done}:
-        return JobStatus.done
-    return JobStatus.failed
-
-
-def finished_at(runs: Sequence[SimulationRun]) -> datetime.datetime | None:
-    if any(run.status in (RunStatus.queued, RunStatus.running) for run in runs):
-        return None
-    times = [run.finished_at for run in runs if run.finished_at is not None]
-    return max(times) if times else None
-
-
-def demo_date_of(runs: Sequence[SimulationRun]) -> datetime.date | None:
-    value = (runs[0].inputs or {}).get("demo_date")
-    return datetime.date.fromisoformat(value) if value else None
 
 
 def runs_of_jobs(
@@ -71,15 +50,30 @@ def read_job(job_id: uuid.UUID, user: CurrentUser, db: DbSession) -> JobRead:
     except HTTPException as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Job not found") from error
 
-    errors = [run.error for run in runs if run.status == RunStatus.failed and run.error]
     return JobRead(
         id=job_id,
         field_id=runs[0].field_id,
         status=job_status(runs),
-        error=errors[0] if errors else None,
+        error=job_error(runs),
         created_at=min(run.created_at for run in runs),
         finished_at=finished_at(runs),
     )
+
+
+@router.post("/fields/{field_id}/jobs", response_model=JobRead)
+def queue_field_job_again(field_id: int, user: CurrentUser, db: DbSession) -> JobRead:
+    """Queue the field's job for today's demo date again, for example after it failed.
+
+    A job fails for good when DMI is down (no wind station, no weather) or the
+    sim service cannot be reached, and nothing retries it by itself. Only an
+    owner may start it again. Safe to call twice: when a job with the same
+    inputs is queued, running or done, that job comes back and nothing new is
+    queued (see api.jobs.queue).
+    """
+    field, _ = require_role(field_id, user, db, FieldRole.owner)
+    job_id = queue_field_job(db, field, get_demo_date(db))
+    db.commit()
+    return read_job(job_id, user, db)
 
 
 @router.get("/fields/{field_id}/runs", response_model=list[JobSummary])

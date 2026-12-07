@@ -6,7 +6,7 @@ import uuid
 import pytest
 from conftest import SignUp
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from api.db.models.app_setting import AppSetting
@@ -68,6 +68,7 @@ def finish(
         run.status = status
         run.error = error
         run.runtime_ms = 2400 if status == RunStatus.done else None
+        run.sowing_date = dt.date(2025, 9, 20) if status == RunStatus.done else None
         run.finished_at = dt.datetime(2026, 11, 24, 12, 0, tzinfo=dt.UTC)
 
 
@@ -196,6 +197,8 @@ def test_the_run_history_shows_at_most_20_jobs(
             season="2025/26",
             inputs_hash="z" * 64,
             status=RunStatus.done,
+            sowing_date=dt.date(2025, 9, 20),
+            runtime_ms=2400,
         )
         for _ in range(25)
     )
@@ -212,5 +215,56 @@ def test_the_run_history_is_404_for_a_user_who_is_not_a_member(
     _, stranger = sign_up()
 
     response = client.get(f"/fields/{created['id']}/runs", headers=stranger)
+
+    assert response.status_code == 404
+
+
+def test_the_owner_can_queue_a_failed_job_again(
+    client: TestClient, created: dict, owner: dict[str, str], db: Session
+) -> None:
+    finish(runs_of_job(db, created["job_id"]), RunStatus.failed, "DMI did not answer")
+    db.flush()
+
+    response = client.post(f"/fields/{created['id']}/jobs", headers=owner)
+
+    assert response.status_code == 200, response.text
+    job = response.json()
+    assert job["id"] != created["job_id"]
+    assert job["status"] == "queued"
+    # The same field inputs and demo date as the failed job
+    [run] = runs_of_job(db, job["id"])
+    assert run.inputs == runs_of_job(db, created["job_id"])[0].inputs
+
+
+@pytest.mark.parametrize("status", [RunStatus.queued, RunStatus.done])
+def test_queueing_again_returns_the_job_that_did_not_fail(
+    client: TestClient,
+    created: dict,
+    owner: dict[str, str],
+    db: Session,
+    status: RunStatus,
+) -> None:
+    if status == RunStatus.done:
+        finish(runs_of_job(db, created["job_id"]))
+        db.flush()
+
+    response = client.post(f"/fields/{created['id']}/jobs", headers=owner)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["id"] == created["job_id"]
+    count = db.scalar(
+        select(func.count())
+        .select_from(SimulationRun)
+        .where(SimulationRun.field_id == created["id"])
+    )
+    assert count == 1
+
+
+def test_only_an_owner_can_queue_a_job_again(
+    client: TestClient, created: dict, sign_up: SignUp
+) -> None:
+    _, stranger = sign_up()
+
+    response = client.post(f"/fields/{created['id']}/jobs", headers=stranger)
 
     assert response.status_code == 404

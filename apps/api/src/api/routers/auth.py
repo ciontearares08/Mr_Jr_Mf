@@ -124,12 +124,21 @@ def new_refresh_secret(auth_session: AuthSession) -> str:
     return f"{auth_session.id}.{secret}"
 
 
+def delete_expired_sessions(db: Session, now: datetime) -> None:
+    """Delete the expired sessions of every user, not only the current one.
+
+    An expired session can never be refreshed again, so its row only waits to
+    be cleaned up. Sign-in and refresh both do it, so the rows do not pile up
+    while users stay signed in for weeks without signing in again.
+    """
+    db.execute(delete(AuthSession).where(AuthSession.expires_at < now))
+
+
 def start_session(user_id: UUID, db: Session) -> tuple[AuthSession, str]:
     """Create a session and return it with its refresh cookie value."""
     now = datetime.now(UTC)
 
-    # Clean up the expired sessions of every user, not only this one
-    db.execute(delete(AuthSession).where(AuthSession.expires_at < now))
+    delete_expired_sessions(db, now)
     auth_session = AuthSession(
         id=uuid4(),
         user_id=user_id,
@@ -385,6 +394,8 @@ def refresh(
     now = datetime.now(UTC)
     if auth_session is None or auth_session.expires_at <= now:
         raise refresh_failed()
+    # This session is valid and locked, so cleaning up the others cannot touch it
+    delete_expired_sessions(db, now)
 
     presented_hash = hash_refresh_secret(secret)
     is_current = secrets.compare_digest(presented_hash, auth_session.refresh_token_hash)

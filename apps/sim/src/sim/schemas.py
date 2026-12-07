@@ -10,7 +10,9 @@ import datetime as dt
 from enum import StrEnum
 from typing import Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from sim.soils import soil_names
 
 # REQUEST
 
@@ -67,8 +69,13 @@ class Member(BaseModel):
 class SimulateRequest(BaseModel):
     latitude: float = Field(ge=-90, le=90, description="Written into the .met file")
     longitude: float = Field(ge=-180, le=180)
-    # Not used yet: the model has one fixed soil until the default is chosen (S4-35)
-    soil_profile: str | None = None
+    soil_profile: str | None = Field(
+        default=None,
+        description=(
+            "A soil of models/dk_soils_7layer.json, for example Horsens. "
+            "Leave out for the model's own soil, Flakkebjerg"
+        ),
+    )
     events: list[Event] = Field(default_factory=list)
     sowing_date: dt.date | None = Field(
         default=None, description="The day to sow. Leave out with a window"
@@ -77,6 +84,13 @@ class SimulateRequest(BaseModel):
         default=None, description="Let APSIM pick the day. Leave out with a date"
     )
     members: list[Member] = Field(min_length=1)
+
+    @field_validator("soil_profile")
+    @classmethod
+    def soil_profile_must_be_known(cls, value: str | None) -> str | None:
+        if value is not None and value not in soil_names():
+            raise ValueError(f"Use one of: {', '.join(soil_names())}")
+        return value
 
     @model_validator(mode="after")
     def needs_a_sowing_date_or_window(self) -> Self:
@@ -168,6 +182,24 @@ class MemberResult(BaseModel):
         default=None, description="The day APSIM sowed, None when the run failed"
     )
     daily: list[DailyRow] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def status_matches_the_fields(self) -> Self:
+        """Keep the status and the other fields in agreement.
+
+        The API stores these values as they are, and its database rejects a
+        done run without a sowing date or a failed run without an error. So a
+        contradictory result fails here, next to the code that built it.
+        """
+        if self.status is MemberStatus.ok and (
+            self.error is not None or self.sowing_date is None
+        ):
+            raise ValueError("An ok member has a sowing date and no error")
+        if self.status is MemberStatus.failed and (
+            not self.error or self.sowing_date is not None or self.daily
+        ):
+            raise ValueError("A failed member has an error, no sowing date and no rows")
+        return self
 
 
 class SimulateResponse(BaseModel):

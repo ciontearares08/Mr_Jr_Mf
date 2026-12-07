@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Polygon as GeoJSONPolygon } from "geojson";
 import { Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -16,11 +16,16 @@ import {
 type CoordinateInputProps = {
   initialValue: GeoJSONPolygon | null;
   onChange: (geometry: GeoJSONPolygon | null) => void;
+  /* Called with false while a row is empty or half typed, and with true when
+    every row is complete again or the tab closes. The wizard blocks Next
+    meanwhile, because it still holds the last complete outline. */
+  onDraftChange?: (complete: boolean) => void;
 };
 
 export default function CoordinateInput({
   initialValue,
   onChange,
+  onDraftChange,
 }: CoordinateInputProps) {
   /* Only read when the tab is opened, the tab is rebuilt each time it is shown,
     so it always starts from the latest polygon */
@@ -30,6 +35,18 @@ export default function CoordinateInput({
   // true once the wizard holds an outline, from the map or from these rows
   const [hasOutline, setHasOutline] = useState(initialValue !== null);
   const isComplete = rowsToPolygon(rows) !== null;
+
+  // Keep the latest callback in a ref, so a new function on every render of
+  // the parent does not run the effects below again (FieldMap does the same)
+  const onDraftChangeRef = useRef(onDraftChange);
+  useEffect(() => {
+    onDraftChangeRef.current = onDraftChange;
+  }, [onDraftChange]);
+  useEffect(() => {
+    onDraftChangeRef.current?.(isComplete);
+  }, [isComplete]);
+  // Closing the tab drops the half typed rows, so the outline is current again
+  useEffect(() => () => onDraftChangeRef.current?.(true), []);
 
   /* The field only changes when every row is a number. While a row is empty or
     half typed (e.g. right after "Add corner"), the wizard keeps the last complete
@@ -110,8 +127,8 @@ export default function CoordinateInput({
       </ol>
       {!isComplete && hasOutline && (
         <p className="text-sm text-muted-foreground" aria-live="polite">
-          Fill in every corner to update the field. Until then, the field keeps
-          its last complete outline.
+          Fill in every corner, or remove the empty one, to update the field and
+          go on. Until then, the field keeps its last complete outline.
         </p>
       )}
       <Button type="button" variant="outline" size="sm" onClick={addCorner}>
