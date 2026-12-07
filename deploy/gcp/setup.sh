@@ -28,6 +28,7 @@ gcloud services enable \
     sqladmin.googleapis.com \
     artifactregistry.googleapis.com \
     cloudbuild.googleapis.com \
+    compute.googleapis.com \
     secretmanager.googleapis.com \
     iam.googleapis.com
 
@@ -141,12 +142,34 @@ retry gcloud secrets add-iam-policy-binding "${SECRET_JWT}" \
 # made since 2024 that account gets no roles, so the build could not read the
 # uploaded code, push the images or write its logs (cloudbuild.yaml logs only
 # to Cloud Logging).
-build_sa="$(gcloud builds get-default-service-account --format='value(serviceAccountEmail)' 2>/dev/null || true)"
+# Projects made before 2024 use PROJECT_NUMBER@cloudbuild.gserviceaccount.com
+# instead, so ask Cloud Build which one it uses. Just after step 1 the API can
+# still be starting, so ask again a few times before guessing.
+build_sa=""
+for attempt in 1 2 3 4 5 6; do
+    if build_sa="$(gcloud builds get-default-service-account --format='value(serviceAccountEmail)')"; then
+        break
+    fi
+    build_sa=""
+    echo "  Cloud Build not ready yet (try ${attempt} of 6), trying again in 10 s" >&2
+    sleep 10
+done
 # The answer looks like projects/PROJECT/serviceAccounts/EMAIL
 build_sa="${build_sa##*/}"
 if [[ -z "${build_sa}" ]]; then
     project_number="$(gcloud projects describe "${PROJECT_ID}" --format='value(projectNumber)')"
     build_sa="${project_number}-compute@developer.gserviceaccount.com"
+    echo "  Warning: Cloud Build did not name its service account. Using ${build_sa}." >&2
+    echo "  If builds still fail with 403, give the roles below to the account the error names." >&2
+fi
+# The compute account only exists once the Compute Engine API is on (step 1).
+# It can take a minute to appear after that, so retry before giving up. The
+# older cloudbuild account is managed by Google and cannot be described here.
+if [[ "${build_sa}" == *-compute@developer.gserviceaccount.com ]] &&
+    ! retry gcloud iam service-accounts describe "${build_sa}"; then
+    echo "The build service account ${build_sa} does not exist." >&2
+    echo "Make sure that the Compute Engine API is on, then run this script again." >&2
+    exit 1
 fi
 echo "   Build service account ${build_sa}"
 for role in storage.objectViewer artifactregistry.writer logging.logWriter; do
