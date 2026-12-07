@@ -141,11 +141,18 @@ gcloud run worker-pools deploy "${WORKER_POOL}" \
 echo "6. Only the migrations may read the postgres URL"
 # Before follow-up 11 the site and the worker read database-url. Taken away
 # only now, after their new revisions use database-url-app: a cold start of
-# an old revision still needs it. Does nothing if they no longer have it.
+# an old revision still needs it. Removes a binding only if it is there, and
+# any error stops the deploy, so the access is never left in place unseen.
 for sa in "${API_SA}" "${WORKER_SA}"; do
-    gcloud secrets remove-iam-policy-binding "${SECRET_DATABASE_URL}" \
-        --member="serviceAccount:${sa}" \
-        --role=roles/secretmanager.secretAccessor >/dev/null 2>&1 || true
+    has_access="$(gcloud secrets get-iam-policy "${SECRET_DATABASE_URL}" \
+        --flatten="bindings[].members" \
+        --filter="bindings.role=roles/secretmanager.secretAccessor AND bindings.members=serviceAccount:${sa}" \
+        --format="value(bindings.members)")"
+    if [[ -n "${has_access}" ]]; then
+        gcloud secrets remove-iam-policy-binding "${SECRET_DATABASE_URL}" \
+            --member="serviceAccount:${sa}" \
+            --role=roles/secretmanager.secretAccessor >/dev/null
+    fi
 done
 
 echo

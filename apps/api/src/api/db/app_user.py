@@ -33,6 +33,10 @@ from sqlalchemy import Connection, text
 TABLE_RIGHTS = "SELECT, INSERT, UPDATE, DELETE"
 # nextval() on the id sequences
 SEQUENCE_RIGHTS = "USAGE, SELECT"
+# Tables in schema public that the app may read but never change: which
+# migration ran, and PostGIS's list of coordinate systems (a changed row would
+# make every ST_Transform wrong). Skipped where the table does not exist.
+READ_ONLY_TABLES = ("alembic_version", "spatial_ref_sys")
 # A plain lowercase name, so it is safe in SQL as an identifier
 USER_NAME = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 # Postgres's own default for SCRAM-SHA-256
@@ -45,7 +49,7 @@ def scram_sha256(password: str, salt: bytes | None = None) -> str:
     The role gets this hash, never the plain password. Postgres writes a
     statement that fails to its log (and Cloud SQL sends that log to Cloud
     Logging), so the plain password must never be in the statement. The
-    password should be ASCII, like the hex one setup.sh makes: Postgres
+    password must be ASCII, like the hex one setup.sh makes: Postgres
     normalizes other characters (SASLprep) before hashing, and this does not.
     """
     salt = salt if salt is not None else os.urandom(16)
@@ -73,6 +77,9 @@ def ensure_app_user(connection: Connection, name: str, password: str) -> None:
         raise ValueError(f"Not a plain database user name: {name!r}")
     if not password:
         raise ValueError("The app user needs a password")
+    if not password.isascii():
+        # See scram_sha256: the hash would not match what Postgres expects
+        raise ValueError("The app user's password must be ASCII")
 
     exists = connection.scalar(
         text("SELECT 1 FROM pg_roles WHERE rolname = :name"), {"name": name}
@@ -102,11 +109,23 @@ def ensure_app_user(connection: Connection, name: str, password: str) -> None:
         # Tables and sequences that later migrations create
         f"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT {TABLE_RIGHTS} ON TABLES TO {{}}",
         f"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT {SEQUENCE_RIGHTS} ON SEQUENCES TO {{}}",
-        # The app may read which migration ran, never change it
-        "REVOKE INSERT, UPDATE, DELETE ON alembic_version FROM {}",
     ):
         with driver.cursor() as cursor:
             cursor.execute(sql.SQL(grant).format(user))
+
+    # Tables the app may read but never change. The grant above covers every
+    # table in the schema, so take the write rights away again here.
+    for table in READ_ONLY_TABLES:
+        found = connection.scalar(
+            text("SELECT to_regclass(:table)"), {"table": f"public.{table}"}
+        )
+        if found:
+            with driver.cursor() as cursor:
+                cursor.execute(
+                    sql.SQL("REVOKE INSERT, UPDATE, DELETE ON {} FROM {}").format(
+                        sql.Identifier("public", table), user
+                    )
+                )
 
 
 def main() -> int:

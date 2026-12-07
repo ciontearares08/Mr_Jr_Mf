@@ -162,6 +162,6 @@ To start again, run `gcloud sql instances patch agri-db --activation-policy=ALWA
 - If the build fails with a permission error, run `bash deploy/gcp/setup.sh` again. It gives `agri-build` its roles; new roles can take a minute or two before they work.
 - If the site or the worker logs `permission denied for table ...`, the app user has no rights on a new table yet. Run the job again: `gcloud run jobs execute agri-db-user --region=europe-north1 --wait`.
 - If `--allow-unauthenticated` fails with an organization policy error, the project is in an organization that blocks public services. Use a project in a personal Google account.
-- If the site or the worker cannot reach the database, read the logs with `gcloud run services logs read agri-api --region=europe-north1`. The `database-url` secret must end with `?host=/cloudsql/PROJECT:europe-north1:agri-db`.
+- If the site or the worker cannot reach the database, read the logs with `gcloud run services logs read agri-api --region=europe-north1`. The `database-url-app` secret (site and worker) and the `database-url` secret (migrations) must end with `?host=/cloudsql/PROJECT:europe-north1:agri-db`.
 - If jobs stay queued, read the worker's logs in the Cloud Run console, under Worker pools, `agri-worker`.
 - If the sim logs show that it ran out of memory, raise `--memory` of the sim in `deploy.sh`. Cloud Run keeps APSIM's temporary files in memory.

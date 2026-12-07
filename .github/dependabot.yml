@@ -1,7 +1,6 @@
 # Weekly pull requests for new base images and GitHub Actions (S4-36 follow-up 13).
 # The Dockerfiles pin each base image by digest, so an image only changes when
-# one of these pull requests is merged. Dependabot updates the tag and the
-# digest together.
+# one of these pull requests is merged.
 version: 2
 updates:
   - package-ecosystem: docker
@@ -11,6 +10,12 @@ updates:
       - /apps/web
     schedule:
       interval: weekly
+    # Only new digests for the same tag. A new Python or Node version (for
+    # example 3.13-trixie to 3.14-trixie) must also change .python-version,
+    # uv.lock and package.json, so raise it by hand.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       base-images:
         patterns: ["*"]

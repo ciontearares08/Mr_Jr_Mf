@@ -4,7 +4,8 @@
 # Creates the image repository, the Cloud SQL database, the secrets and one
 # service account per part. Safe to run again: it skips what already exists.
 # Run it again after pulling a change to it, before deploy.sh: it also gives
-# new roles and takes away roles that are no longer needed.
+# new roles. It takes no roles away. deploy.sh takes away the site's and the
+# worker's old access to database-url in its last step.
 #
 # Run from the repo root, in Cloud Shell or any shell with gcloud, curl and openssl:
 #   gcloud config set project YOUR_PROJECT
@@ -132,11 +133,13 @@ if ! gcloud storage buckets describe "gs://${BUILD_BUCKET}" >/dev/null 2>&1; the
         --location="${REGION}" \
         --uniform-bucket-level-access \
         --public-access-prevention
-    lifecycle_file="$(mktemp)"
-    printf '{"rule":[{"action":{"type":"Delete"},"condition":{"age":7}}]}' >"${lifecycle_file}"
-    gcloud storage buckets update "gs://${BUILD_BUCKET}" --lifecycle-file="${lifecycle_file}"
-    rm -f "${lifecycle_file}"
 fi
+# Set on every run, so a run that stopped after creating the bucket cannot
+# leave it without the rule
+lifecycle_file="$(mktemp)"
+printf '{"rule":[{"action":{"type":"Delete"},"condition":{"age":7}}]}' >"${lifecycle_file}"
+gcloud storage buckets update "gs://${BUILD_BUCKET}" --lifecycle-file="${lifecycle_file}"
+rm -f "${lifecycle_file}"
 
 # A new service account can take a minute or more before IAM knows it, and
 # until then a role binding for it fails. Run the command again until it works.

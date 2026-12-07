@@ -69,6 +69,10 @@ def test_the_user_cannot_change_the_schema_or_other_users(
     # Reads which migration ran, never changes it
     assert can(connection, name, "alembic_version", "SELECT")
     assert not can(connection, name, "alembic_version", "UPDATE")
+    # Reads PostGIS's coordinate systems, never changes them
+    assert can(connection, name, "spatial_ref_sys", "SELECT")
+    for right in ("INSERT", "UPDATE", "DELETE"):
+        assert not can(connection, name, "spatial_ref_sys", right)
 
 
 def test_a_table_made_later_is_covered_too(connection: Connection, name: str) -> None:
@@ -151,3 +155,10 @@ def test_a_name_that_is_not_plain_is_refused(connection: Connection, bad: str) -
 def test_an_empty_password_is_refused(connection: Connection, name: str) -> None:
     with pytest.raises(ValueError, match="password"):
         ensure_app_user(connection, name, "")
+
+
+def test_a_password_that_is_not_ascii_is_refused(
+    connection: Connection, name: str
+) -> None:
+    with pytest.raises(ValueError, match="ASCII"):
+        ensure_app_user(connection, name, "pässword")
