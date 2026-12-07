@@ -181,7 +181,7 @@ def test_a_failed_member_before_apsim_has_no_run_time() -> None:
     assert failed["runtime_ms"] == 0
 
 
-# The two tests below do not run APSIM
+# The tests below do not run APSIM
 
 
 def test_a_busy_sim_answers_503_with_retry_after(
@@ -213,3 +213,10 @@ def test_the_lock_is_free_again_after_an_error(monkeypatch: pytest.MonkeyPatch) 
 
     assert simulate._one_ensemble_at_a_time.acquire(blocking=False)
     simulate._one_ensemble_at_a_time.release()
+
+
+def test_an_unknown_soil_profile_is_rejected_before_apsim_runs() -> None:
+    response = client.post("/sim/simulate", json=request_body(soil_profile="Mars"))
+
+    assert response.status_code == 422
+    assert "Horsens" in response.text

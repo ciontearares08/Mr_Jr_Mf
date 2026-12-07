@@ -87,7 +87,9 @@ def run_members(request: SimulateRequest) -> list[MemberResult]:
             try:
                 # Started inside the lock: waiting for another ensemble is not run time
                 started = time.perf_counter()
-                seasons = _run_or_fail_all(met_paths, request.sowing_date, window)
+                seasons = _run_or_fail_all(
+                    met_paths, request.sowing_date, window, request.soil_profile
+                )
             finally:
                 _one_ensemble_at_a_time.release()
         runtime_ms = _milliseconds_since(started)
@@ -102,6 +104,7 @@ def _run_or_fail_all(
     met_paths: dict[str, Path],
     sowing_date: dt.date | None,
     sowing_window: tuple[dt.date, dt.date] | None,
+    soil_profile: str | None,
 ) -> dict[str, SeasonResult | Exception]:
     """Run the seasons. If APSIM itself fails, every season gets that error."""
     if not met_paths:
@@ -110,7 +113,10 @@ def _run_or_fail_all(
     # member, and the API stores the error on each run
     try:
         return run_seasons(
-            met_paths, sowing_date=sowing_date, sowing_window=sowing_window
+            met_paths,
+            sowing_date=sowing_date,
+            sowing_window=sowing_window,
+            soil_profile=soil_profile,
         )
     except Exception as error:
         logger.exception("APSIM did not run the ensemble")
