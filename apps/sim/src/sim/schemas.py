@@ -10,7 +10,9 @@ import datetime as dt
 from enum import StrEnum
 from typing import Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from sim.soils import soil_names
 
 # REQUEST
 
@@ -67,8 +69,13 @@ class Member(BaseModel):
 class SimulateRequest(BaseModel):
     latitude: float = Field(ge=-90, le=90, description="Written into the .met file")
     longitude: float = Field(ge=-180, le=180)
-    # Not used yet: the model has one fixed soil until the default is chosen (S4-35)
-    soil_profile: str | None = None
+    soil_profile: str | None = Field(
+        default=None,
+        description=(
+            "A soil of models/dk_soils_7layer.json, for example Horsens. "
+            "Leave out for the model's own soil, Flakkebjerg"
+        ),
+    )
     events: list[Event] = Field(default_factory=list)
     sowing_date: dt.date | None = Field(
         default=None, description="The day to sow. Leave out with a window"
@@ -77,6 +84,13 @@ class SimulateRequest(BaseModel):
         default=None, description="Let APSIM pick the day. Leave out with a date"
     )
     members: list[Member] = Field(min_length=1)
+
+    @field_validator("soil_profile")
+    @classmethod
+    def soil_profile_must_be_known(cls, value: str | None) -> str | None:
+        if value is not None and value not in soil_names():
+            raise ValueError(f"Use one of: {', '.join(soil_names())}")
+        return value
 
     @model_validator(mode="after")
     def needs_a_sowing_date_or_window(self) -> Self:

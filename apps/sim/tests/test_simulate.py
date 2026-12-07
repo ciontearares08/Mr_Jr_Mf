@@ -178,3 +178,10 @@ def test_a_failed_member_before_apsim_has_no_run_time() -> None:
 
     assert good["runtime_ms"] > 0
     assert failed["runtime_ms"] == 0
+
+
+def test_an_unknown_soil_profile_is_rejected_before_apsim_runs() -> None:
+    response = client.post("/sim/simulate", json=request_body(soil_profile="Mars"))
+
+    assert response.status_code == 422
+    assert "Horsens" in response.text

@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from sim.soils import DEFAULT_SOIL, set_soil
+
 MODEL_PATH = Path(__file__).resolve().parents[2] / "models" / "wheat.apsimx"
 RUN_TIMEOUT_SECONDS = 300
 # MessageType of an error in APSIM's _Messages table (1 is a warning)
@@ -84,12 +86,14 @@ def run_season(
     # added sowing window if a specific date isn't provided, instead a start and end date is used
     sowing_window: tuple[dt.date, dt.date] | None = None,
     model_path: str | Path = MODEL_PATH,
+    soil_profile: str | None = None,
 ) -> SeasonResult:
     """Run one wheat season and return one row per day, from sowing to harvest ripe.
 
     Give either sowing_date (the crop is sown on exactly that day) or
     sowing_window (APSIM's sowing rule picks a day inside it). The clock runs
-    from the first to the last day of the weather file.
+    from the first to the last day of the weather file. soil_profile is a soil
+    of dk_soils_7layer.json; None runs the model's own soil, Flakkebjerg.
 
     This is run_seasons() with one weather file. It raises the error of that
     season instead of returning it.
@@ -99,6 +103,7 @@ def run_season(
         sowing_date=sowing_date,
         sowing_window=sowing_window,
         model_path=model_path,
+        soil_profile=soil_profile,
     )["season"]
     if isinstance(result, Exception):
         raise result
@@ -110,6 +115,7 @@ def run_seasons(
     sowing_date: dt.date | None = None,
     sowing_window: tuple[dt.date, dt.date] | None = None,
     model_path: str | Path = MODEL_PATH,
+    soil_profile: str | None = None,
 ) -> dict[str, SeasonResult | Exception]:
     """Run one wheat season per weather file, all in one APSIM process.
 
@@ -122,11 +128,17 @@ def run_seasons(
     Returns a result per name, in the order of weather_paths. A season that
     fails gets its error (FileNotFoundError, ValueError or ApsimError) instead
     of a SeasonResult, and the other seasons are not affected. Raises ValueError
-    for a wrong sowing date or window, because that fails every season, and
-    ApsimError when APSIM itself does not run.
+    for a wrong sowing date or window or an unknown soil_profile, because that
+    fails every season, and ApsimError when APSIM itself does not run.
+
+    soil_profile is a soil of dk_soils_7layer.json (see sim.soils). None or
+    Flakkebjerg runs the model's own soil unchanged, because the model is
+    calibrated with it.
     """
     start, end = _sowing_start_and_end(sowing_date, sowing_window)
     template = json.loads(Path(model_path).read_text(encoding="utf-8"))
+    if soil_profile is not None and soil_profile != DEFAULT_SOIL:
+        set_soil(_template_simulation(template), soil_profile)
 
     results: dict[str, SeasonResult | Exception] = {}
     simulations: dict[str, dict] = {}  # APSIM simulation name -> simulation node
