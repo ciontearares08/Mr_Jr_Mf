@@ -7,6 +7,22 @@ from sqlalchemy.orm import Session
 
 from api.db.session import engine, get_db
 from api.main import app
+from api.routers import auth
+
+
+@pytest.fixture(autouse=True)
+def fresh_rate_limits() -> None:
+    """Every test starts with empty login and sign-up counts.
+
+    The test client always calls from the same address, so the counts of
+    earlier tests would otherwise add up and give 429 in later ones.
+    """
+    for limiter in (
+        auth.LOGIN_FAILURES_PER_EMAIL,
+        auth.LOGIN_ATTEMPTS_PER_IP,
+        auth.SIGNUPS_PER_IP,
+    ):
+        limiter.reset()
 
 
 @pytest.fixture
