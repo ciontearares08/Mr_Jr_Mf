@@ -55,7 +55,10 @@ def test_files_of_the_build_are_served(client: TestClient) -> None:
 
 
 def test_a_missing_asset_is_404_not_the_app(client: TestClient) -> None:
-    assert client.get("/assets/index-missing1.js").status_code == 404
+    response = client.get("/assets/index-missing1.js")
+    assert response.status_code == 404
+    # The browser must ask again: the file can exist after the deploy ends
+    assert response.headers["cache-control"] == "no-cache"
 
 
 @pytest.mark.parametrize("path", ["/../secret.txt", "/%2e%2e/secret.txt"])

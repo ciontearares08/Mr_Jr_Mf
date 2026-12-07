@@ -59,10 +59,12 @@ def create_site(web_dist: Path) -> FastAPI:
         for name, value in SECURITY_HEADERS.items():
             response.headers.setdefault(name, value)
         path = request.url.path
-        if HASHED_ASSET.match(path):
+        # Only a found file is kept: a 404 for a new file name (an old instance
+        # during a deploy) must not stay in the browser for a year
+        if HASHED_ASSET.match(path) and response.status_code in (200, 304):
             response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         elif not path.startswith("/api/"):
-            # index.html and unhashed files: always ask for the newest version
+            # index.html, unhashed files and errors: always ask for the newest version
             response.headers.setdefault("Cache-Control", "no-cache")
         return response
 
