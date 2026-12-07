@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# One-time setup of the Google Cloud project for the deploy (S4-36).
+#
+# Creates the image repository, the Cloud SQL database, the secrets and one
+# service account per part. Safe to run again: it skips what already exists.
+#
+# Run from the repo root, in Cloud Shell or any shell with gcloud, curl and openssl:
+#   gcloud config set project YOUR_PROJECT
+#   bash deploy/gcp/setup.sh
+#
+# No secret is ever passed as a command-line argument: gcloud writes every
+# argument to its log files (~/.config/gcloud/logs), and other programs on the
+# machine can read arguments while a command runs. Secrets go through pipes.
+set -euo pipefail
+
+source "$(dirname "$0")/config.sh"
+
+if [[ -z "${PROJECT_ID}" ]]; then
+    echo "No project. Run: gcloud config set project YOUR_PROJECT" >&2
+    exit 1
+fi
+
+echo "Setting up project ${PROJECT_ID} in ${REGION}"
+
+echo "1. Turning on the APIs"
+gcloud services enable \
+    run.googleapis.com \
+    sqladmin.googleapis.com \
+    artifactregistry.googleapis.com \
+    cloudbuild.googleapis.com \
+    secretmanager.googleapis.com \
+    iam.googleapis.com
+
+echo "2. Image repository ${REPO}"
+if ! gcloud artifacts repositories describe "${REPO}" --location="${REGION}" >/dev/null 2>&1; then
+    gcloud artifacts repositories create "${REPO}" \
+        --repository-format=docker \
+        --location="${REGION}" \
+        --description="Images of api and sim"
+fi
+
+echo "3. Cloud SQL instance ${SQL_INSTANCE} (takes 5 to 10 minutes the first time)"
+# No authorized networks, so only Cloud Run (through the Cloud SQL connection
+# with IAM) can reach it. Only encrypted connections. Deletion protection, so
+# a wrong command cannot delete the data. Enterprise edition: for Postgres 16
+# and later the default is Enterprise Plus, which has no db-f1-micro.
+if ! gcloud sql instances describe "${SQL_INSTANCE}" >/dev/null 2>&1; then
+    gcloud sql instances create "${SQL_INSTANCE}" \
+        --database-version="${SQL_VERSION}" \
+        --edition=enterprise \
+        --tier="${SQL_TIER}" \
+        --region="${REGION}" \
+        --storage-size=10 \
+        --storage-auto-increase \
+        --ssl-mode=ENCRYPTED_ONLY \
+        --deletion-protection
+fi
+if ! gcloud sql databases describe "${DB_NAME}" --instance="${SQL_INSTANCE}" >/dev/null 2>&1; then
+    gcloud sql databases create "${DB_NAME}" --instance="${SQL_INSTANCE}"
+fi
+
+echo "4. Secrets"
+if ! gcloud secrets describe "${SECRET_DATABASE_URL}" >/dev/null 2>&1; then
+    # A new random password for the postgres user. It only lives in this
+    # variable and in the database-url secret, so the two always match.
+    db_password="$(openssl rand -hex 24)"
+    # Set it through the Cloud SQL Admin API with the password in the request
+    # body (stdin), not with `gcloud sql users set-password --password`, which
+    # would write it to gcloud's log file. The access token goes in a header
+    # file that only this user can read, so it is not an argument either.
+    header_file="$(mktemp)"
+    trap 'rm -f "${header_file}"' EXIT
+    chmod 600 "${header_file}"
+    printf 'Authorization: Bearer %s\nContent-Type: application/json\n' \
+        "$(gcloud auth print-access-token)" >"${header_file}"
+    printf '{"name":"%s","password":"%s"}' "${DB_USER}" "${db_password}" |
+        curl --silent --show-error --fail \
+            --request PUT \
+            --header @"${header_file}" \
+            --data-binary @- \
+            "https://sqladmin.googleapis.com/v1/projects/${PROJECT_ID}/instances/${SQL_INSTANCE}/users?name=${DB_USER}" \
+            >/dev/null
+    rm -f "${header_file}"
+    # psycopg connects through the Unix socket that Cloud Run mounts at /cloudsql
+    printf '%s' "postgresql+psycopg://${DB_USER}:${db_password}@/${DB_NAME}?host=/cloudsql/${SQL_CONNECTION}" |
+        gcloud secrets create "${SECRET_DATABASE_URL}" --replication-policy=automatic --data-file=-
+    unset db_password
+fi
+if ! gcloud secrets describe "${SECRET_JWT}" >/dev/null 2>&1; then
+    openssl rand -hex 32 | tr -d '\n' |
+        gcloud secrets create "${SECRET_JWT}" --replication-policy=automatic --data-file=-
+fi
+# The Copernicus key arrives with S6-37. Create it the same way then, typing
+# the key at the prompt (read -s does not show it and keeps it out of history):
+#   read -rs -p "Copernicus key: " key && printf '%s' "$key" |
+#     gcloud secrets create copernicus-key --replication-policy=automatic --data-file=- && unset key
+# then give only the service account that uses it access, as below.
+
+echo "5. Service accounts"
+for sa in "${API_SA}" "${WORKER_SA}" "${SIM_SA}"; do
+    if ! gcloud iam service-accounts describe "${sa}" >/dev/null 2>&1; then
+        gcloud iam service-accounts create "${sa%%@*}" --display-name="Runs ${sa%%@*}"
+    fi
+done
+
+# A new service account can take a minute or more before IAM knows it, and
+# until then a role binding for it fails. Run the command again until it works.
+retry() {
+    local attempt
+    for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+        if "$@" >/dev/null; then
+            return 0
+        fi
+        echo "  Not ready yet (try ${attempt} of 12), trying again in 10 s" >&2
+        sleep 10
+    done
+    echo "Gave up: $*" >&2
+    return 1
+}
+
+echo "6. Roles"
+# API and worker connect to Cloud SQL
+for sa in "${API_SA}" "${WORKER_SA}"; do
+    retry gcloud projects add-iam-policy-binding "${PROJECT_ID}" \
+        --member="serviceAccount:${sa}" \
+        --role=roles/cloudsql.client \
+        --condition=None
+done
+# Each secret only for the accounts that use it, not every secret for everyone
+for sa in "${API_SA}" "${WORKER_SA}"; do
+    retry gcloud secrets add-iam-policy-binding "${SECRET_DATABASE_URL}" \
+        --member="serviceAccount:${sa}" \
+        --role=roles/secretmanager.secretAccessor
+done
+retry gcloud secrets add-iam-policy-binding "${SECRET_JWT}" \
+    --member="serviceAccount:${API_SA}" \
+    --role=roles/secretmanager.secretAccessor
+# The worker's right to call the sim is given in deploy.sh, on the sim service
+
+echo "Done. Next: bash deploy/gcp/deploy.sh"
