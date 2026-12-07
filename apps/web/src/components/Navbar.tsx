@@ -1,8 +1,29 @@
-import { Link } from "react-router-dom";
-import { buttonVariants } from "@/components/ui/button";
+import { ChevronDownIcon, LogOutIcon } from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
+
+import { Button, buttonVariants } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { useCurrentUser } from "@/hooks/useCurrentUser";
+import { logout } from "@/services/auth";
 import ThemeToggle from "./ThemeToggle";
 
 export default function Navbar() {
+  const navigate = useNavigate();
+  const user = useCurrentUser();
+
+  function handleLogout() {
+    // Leave first: on a /fields page RequireAuth would otherwise send the
+    // user to /login as soon as the tab is signed out
+    navigate("/");
+    // logout() signs the tab out even when the call fails
+    logout().catch(() => {});
+  }
+
   return (
     <header className="border-b bg-background">
       <nav className="mx-auto flex h-16 max-w-6xl items-center justify-between px-6">
@@ -22,9 +43,31 @@ export default function Navbar() {
             Start Page
           </Link>
 
-          <Link to="/login" className={buttonVariants({ variant: "ghost" })}>
-            Login
-          </Link>
+          {/* Nothing while a reload checks the refresh cookie, so "Login" does
+              not flash for a user who is still logged in */}
+          {user.status === "signed_out" && (
+            <Link to="/login" className={buttonVariants({ variant: "ghost" })}>
+              Login
+            </Link>
+          )}
+          {user.status === "signed_in" && (
+            // We have no usernames yet, so the email stands in for one.
+            // More account items (settings, profile) can go in this menu.
+            <DropdownMenu>
+              <DropdownMenuTrigger render={<Button variant="ghost" />}>
+                <span className="max-w-48 truncate">
+                  {user.email ?? "Account"}
+                </span>
+                <ChevronDownIcon />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={handleLogout}>
+                  <LogOutIcon />
+                  Log out
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           <ThemeToggle />
         </div>
       </nav>

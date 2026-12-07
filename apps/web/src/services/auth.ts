@@ -66,9 +66,33 @@ function signedIn(token: Token): void {
 async function errorDetail(response: Response): Promise<string> {
   try {
     const body = await response.json();
-    return typeof body.detail === "string" ? body.detail : response.statusText;
+    if (typeof body.detail === "string") {
+      return body.detail;
+    }
+    // A 422 from FastAPI lists the problems: [{ loc, msg, type }, ...]
+    const first = Array.isArray(body.detail) ? body.detail[0] : undefined;
+    if (typeof first?.msg === "string") {
+      return first.msg.replace(/^Value error, /, "");
+    }
+    return response.statusText;
   } catch {
     return response.statusText;
+  }
+}
+
+/**
+ * Create an account. Does not sign in, so call login() after it.
+ * Throws AuthError with the API's message, for example "Email already
+ * registered" (400) or "String should have at least 12 characters" (422).
+ */
+export async function register(email: string, password: string): Promise<void> {
+  const response = await fetch(`${API_URL}/auth/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password }),
+  });
+  if (!response.ok) {
+    throw new AuthError(await errorDetail(response));
   }
 }
 

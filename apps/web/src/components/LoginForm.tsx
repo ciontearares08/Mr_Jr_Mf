@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { useLocation, useNavigate, type Location } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { cn } from "cn";
 
 import { Button } from "@/components/ui/button";
@@ -18,10 +18,8 @@ import {
   FieldSeparator,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { AuthError, apiFetch, login } from "@/services/auth";
-import type { components } from "@/shared/api-types";
-
-type FieldRead = components["schemas"]["FieldRead"];
+import { fromState, pathAfterLogin } from "@/services/afterLogin";
+import { AuthError, login } from "@/services/auth";
 
 export function LoginForm({
   className,
@@ -40,7 +38,7 @@ export function LoginForm({
     setLoading(true);
 
     // services/auth.ts posts to /auth/token, keeps the access token in memory
-    // and gets the refresh cookie (SM-04). Nothing goes in localStorage.
+    // and gets the refresh cookie. Nothing goes in localStorage.
     try {
       await login(email, password);
     } catch (err) {
@@ -53,25 +51,12 @@ export function LoginForm({
       return;
     }
 
-    // Back to the page the user tried to open, if RequireAuth sent them here
-    const from = (location.state as { from?: Location } | null)?.from;
-    if (from) {
-      navigate(`${from.pathname}${from.search}`, { replace: true });
-      return;
-    }
-
-    // Otherwise: the empty start page without fields, else the first field
+    // The page RequireAuth sent the user from, else /start or their newest field
     try {
-      const response = await apiFetch("/fields");
-      if (!response.ok) {
-        throw new Error(`GET /fields answered ${response.status}`);
-      }
-      const fields = (await response.json()) as FieldRead[];
-      navigate(fields.length === 0 ? "/start" : `/fields/${fields[0].id}`, {
+      navigate(await pathAfterLogin(fromState(location.state)), {
         replace: true,
       });
     } catch {
-      // Not /start: a user with fields would be told to create their first one
       setError(
         "You are logged in, but your fields could not be loaded. Try again.",
       );
@@ -157,7 +142,11 @@ export function LoginForm({
                   {loading ? "Logging in..." : "Login"}
                 </Button>
                 <FieldDescription className="text-center">
-                  Don&apos;t have an account? <a href="#">Sign up</a>
+                  Don&apos;t have an account?{" "}
+                  {/* Keep the state, so signing up also returns to that page */}
+                  <Link to="/signup" state={location.state}>
+                    Sign up
+                  </Link>
                 </FieldDescription>
               </Field>
             </FieldGroup>

@@ -3,11 +3,13 @@ import { lazy, Suspense } from "react";
 import MainLayout from "./components/MainLayout";
 import Landing from "./pages/Landing";
 import Login from "./pages/Login";
+import Signup from "./pages/Signup";
 import Help from "./pages/Help";
 import EmptyStart from "./pages/EmptyStart";
 import { Spinner } from "@/components/ui/spinner";
 import FieldMap from "./components/map/FieldMap";
 import RequireAuth from "./components/RequireAuth";
+import GuestOnly from "./components/GuestOnly";
 import {
   GetField,
   JoinField,
@@ -26,7 +28,23 @@ export default function App() {
         {/* MainLayout supplies the Navbar (Header) and Footer */}
         <Route element={<MainLayout />}>
           <Route path="/" element={<Landing />} />
-          <Route path="/login" element={<Login />} />
+          {/* Signed-in users are sent away from these (GuestOnly) */}
+          <Route
+            path="/login"
+            element={
+              <GuestOnly>
+                <Login />
+              </GuestOnly>
+            }
+          />
+          <Route
+            path="/signup"
+            element={
+              <GuestOnly>
+                <Signup />
+              </GuestOnly>
+            }
+          />
           <Route path="/start" element={<EmptyStart />} />
           <Route
             path="/dev/data"
