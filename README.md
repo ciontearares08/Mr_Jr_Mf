@@ -83,17 +83,14 @@ You need the Owner role on the project, because `setup.sh` gives the service acc
    git clone https://github.com/ciontearares08/Mr_Jr_Mf.git && cd Mr_Jr_Mf
    gcloud config set project YOUR_PROJECT_ID
    ```
-2. Start a tmux session, so a disconnect does not stop a long script. If Cloud Shell disconnects, run `tmux attach -t deploy`.
-   ```bash
-   tmux new -s deploy
-   ```
+2. Cloud Shell already runs inside tmux, so a disconnect does not stop a long script. If Cloud Shell disconnects, open it again: it reconnects to the same session. In WSL or a Mac terminal, start one yourself with `tmux new -s deploy`.
 3. Set up the project once. This creates the image repository, the database, the secrets and one service account per part. It takes about 10 minutes. Run it a second time: it must skip everything.
    ```bash
    bash deploy/gcp/setup.sh
    ```
 4. Make sure that the database password is not in gcloud's log. This command must print nothing:
    ```bash
-   grep -rl postgresql+psycopg ~/.config/gcloud/logs
+   grep -rl postgresql+psycopg "$(gcloud info --format='value(logs.logs_dir)')"
    ```
 5. Build and deploy. The first build takes 10 to 20 minutes, because the sim image downloads .NET and APSIM. The last lines print the link to the app.
    ```bash
@@ -127,7 +124,7 @@ The secrets are in Secret Manager, not in the repo:
 | `jwt-secret-key` | Site, demo seed | `setup.sh`, random |
 | `demo-presenter-password`, `demo-farmer-password` | Demo seed | `seed.sh`, typed at a hidden prompt |
 
-Each secret can only be read by the service accounts that use it. The scripts pass secrets through pipes, never as command-line arguments, because gcloud writes every argument to its log files in `~/.config/gcloud/logs`. Keep it that way when you add a secret.
+Each secret can only be read by the service accounts that use it. The scripts pass secrets through pipes, never as command-line arguments, because gcloud writes every argument to its log files. `gcloud info --format='value(logs.logs_dir)'` shows where they are. Keep it that way when you add a secret.
 
 The DMI API needs no key. The Copernicus key comes with S6-37: create the secret `copernicus-key` as the comment in `setup.sh` shows, and add it to `--set-secrets` in `deploy.sh`.
 
@@ -152,7 +149,7 @@ To start again, run `gcloud sql instances patch agri-db --activation-policy=ALWA
 
 ## When something fails
 
-- If the build fails with a permission error, give the Cloud Build service account the roles `Artifact Registry Writer` and `Logs Writer` in IAM.
+- If the build fails with a 403 for a `-compute@developer.gserviceaccount.com` or `@cloudbuild.gserviceaccount.com` account, run `bash deploy/gcp/setup.sh` again. It gives the build account the roles `Storage Object Viewer`, `Artifact Registry Writer` and `Logs Writer`. IAM can take a minute before the roles work.
 - If `--allow-unauthenticated` fails with an organization policy error, the project is in an organization that blocks public services. Use a project in a personal Google account.
 - If the site or the worker cannot reach the database, read the logs with `gcloud run services logs read agri-api --region=europe-north1`. The `database-url` secret must end with `?host=/cloudsql/PROJECT:europe-north1:agri-db`.
 - If jobs stay queued, read the worker's logs in the Cloud Run console, under Worker pools, `agri-worker`.

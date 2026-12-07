@@ -137,4 +137,23 @@ retry gcloud secrets add-iam-policy-binding "${SECRET_JWT}" \
     --role=roles/secretmanager.secretAccessor
 # The worker's right to call the sim is given in deploy.sh, on the sim service
 
+# Cloud Build runs as the project's default build service account. On projects
+# made since 2024 that account gets no roles, so the build could not read the
+# uploaded code, push the images or write its logs (cloudbuild.yaml logs only
+# to Cloud Logging).
+build_sa="$(gcloud builds get-default-service-account --format='value(serviceAccountEmail)' 2>/dev/null || true)"
+# The answer looks like projects/PROJECT/serviceAccounts/EMAIL
+build_sa="${build_sa##*/}"
+if [[ -z "${build_sa}" ]]; then
+    project_number="$(gcloud projects describe "${PROJECT_ID}" --format='value(projectNumber)')"
+    build_sa="${project_number}-compute@developer.gserviceaccount.com"
+fi
+echo "   Build service account ${build_sa}"
+for role in storage.objectViewer artifactregistry.writer logging.logWriter; do
+    retry gcloud projects add-iam-policy-binding "${PROJECT_ID}" \
+        --member="serviceAccount:${build_sa}" \
+        --role="roles/${role}" \
+        --condition=None
+done
+
 echo "Done. Next: bash deploy/gcp/deploy.sh"
