@@ -12,8 +12,18 @@ session cookie (Starlette's SessionMiddleware, added in main.py).
 
 import os
 import secrets
+from collections.abc import Mapping
+from typing import Any
 
 from authlib.integrations.starlette_client import OAuth
+from email_validator import EmailNotValidError
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from api.db.models.oauth_account import OAuthAccount
+from api.db.models.user import User
+from api.schemas.user import normalize_email
 
 # Google's discovery document: its endpoints and the keys it signs ID tokens with
 GOOGLE_METADATA_URL = "https://accounts.google.com/.well-known/openid-configuration"
@@ -59,4 +69,60 @@ if GOOGLE_ENABLED:
             # PKCE, so a stolen authorization code is useless on its own
             "code_challenge_method": "S256",
         },
+    )
+
+GOOGLE = "google"
+
+
+class GoogleLoginError(Exception):
+    """Google's answer cannot sign anyone in. The message is only for the log."""
+
+
+def user_for_google(claims: Mapping[str, Any], db: Session) -> User:
+    """Find, link or create the user for a checked Google ID token.
+
+    1. A Google account seen before: its user, found by Google's "sub".
+    2. Otherwise a user with the same email (who signed up with a password):
+       the Google account is linked to them.
+    3. Otherwise a new user without a password.
+
+    Only an email that Google has verified is trusted. Otherwise anyone could
+    make a Google account with someone else's email and take over their user.
+    """
+    subject = claims.get("sub")
+    if not isinstance(subject, str) or not subject:
+        raise GoogleLoginError("The ID token has no sub")
+    if claims.get("email_verified") is not True:
+        raise GoogleLoginError("Google has not verified the email")
+    try:
+        email = normalize_email(str(claims.get("email") or ""))
+    except EmailNotValidError as e:
+        raise GoogleLoginError(f"Not a valid email: {e}") from e
+
+    user = linked_user(subject, db)
+    if user is not None:
+        return user
+
+    user = db.scalar(select(User).where(User.email == email))
+    if user is None:
+        user = User(email=email, password_hash=None)
+        db.add(user)
+    db.add(OAuthAccount(user=user, provider=GOOGLE, subject=subject))
+    try:
+        db.commit()
+    except IntegrityError:
+        # Two sign-ins with the same new Google account at the same moment:
+        # the other one created the user and the link first, so use those
+        db.rollback()
+        user = linked_user(subject, db)
+        if user is None:
+            raise
+    return user
+
+
+def linked_user(subject: str, db: Session) -> User | None:
+    return db.scalar(
+        select(User)
+        .join(OAuthAccount, OAuthAccount.user_id == User.id)
+        .where(OAuthAccount.provider == GOOGLE, OAuthAccount.subject == subject)
     )

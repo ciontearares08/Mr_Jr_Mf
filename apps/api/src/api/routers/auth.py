@@ -12,6 +12,7 @@ Every signed-in device has one AuthSession row. The device holds two tokens:
 """
 
 import hashlib
+import logging
 import os
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -21,6 +22,7 @@ from uuid import UUID, uuid4
 import jwt
 from email_validator import EmailNotValidError
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Response, status
+from fastapi.responses import RedirectResponse
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from jwt.exceptions import InvalidTokenError
 from psycopg.errors import UniqueViolation
@@ -28,7 +30,9 @@ from pwdlib import PasswordHash
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
+from api import google_login
 from api.db.models.auth_session import AuthSession
 from api.db.models.user import User
 from api.db.session import get_db
@@ -43,6 +47,7 @@ from api.schemas.user import (
 
 # ROUTER SETUP
 router = APIRouter(prefix="/auth", tags=["auth"])
+logger = logging.getLogger(__name__)
 
 # AUTH DEFAULTS
 JWT_SECRET_KEY = os.environ["JWT_SECRET_KEY"]
@@ -72,7 +77,8 @@ DUMMY_HASH = password_hasher.hash("dummy-password-needed-for-timing")
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/token")
 # For sign-out, which also works with only the refresh cookie
-optional_oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/token", auto_error=False)
+optional_oauth2_scheme = OAuth2PasswordBearer(
+    tokenUrl="auth/token", auto_error=False)
 
 DbSession = Annotated[Session, Depends(get_db)]
 
@@ -314,7 +320,8 @@ def commit_unique_email(db: Session) -> None:
 def get_signing_out_session(
     token: Annotated[str | None, Depends(optional_oauth2_scheme)],
     db: DbSession,
-    refresh_token: Annotated[str | None, Cookie(alias=REFRESH_COOKIE_NAME)] = None,
+    refresh_token: Annotated[str | None, Cookie(
+        alias=REFRESH_COOKIE_NAME)] = None,
 ) -> AuthSession:
     """The session from the access token, or else from the refresh cookie.
 
@@ -360,7 +367,8 @@ def login(
     form: Annotated[OAuth2PasswordRequestForm, Depends()],
     response: Response,
     db: DbSession,
-    refresh_token: Annotated[str | None, Cookie(alias=REFRESH_COOKIE_NAME)] = None,
+    refresh_token: Annotated[str | None, Cookie(
+        alias=REFRESH_COOKIE_NAME)] = None,
 ) -> Token:
     user = authenticate_user(form.username, form.password, db)
 
@@ -382,7 +390,8 @@ def login(
 def refresh(
     response: Response,
     db: DbSession,
-    refresh_token: Annotated[str | None, Cookie(alias=REFRESH_COOKIE_NAME)] = None,
+    refresh_token: Annotated[str | None, Cookie(
+        alias=REFRESH_COOKIE_NAME)] = None,
 ) -> Token:
     parsed = parse_refresh_cookie(refresh_token)
     if parsed is None:
@@ -391,7 +400,8 @@ def refresh(
 
     # Lock the row so two refreshes of the same session run one after the other
     auth_session = db.scalar(
-        select(AuthSession).where(AuthSession.id == session_id).with_for_update()
+        select(AuthSession).where(
+            AuthSession.id == session_id).with_for_update()
     )
     now = datetime.now(UTC)
     if auth_session is None or auth_session.expires_at <= now:
@@ -400,9 +410,11 @@ def refresh(
     delete_expired_sessions(db, now)
 
     presented_hash = hash_refresh_secret(secret)
-    is_current = secrets.compare_digest(presented_hash, auth_session.refresh_token_hash)
+    is_current = secrets.compare_digest(
+        presented_hash, auth_session.refresh_token_hash)
     is_previous = auth_session.previous_refresh_token_hash is not None and (
-        secrets.compare_digest(presented_hash, auth_session.previous_refresh_token_hash)
+        secrets.compare_digest(
+            presented_hash, auth_session.previous_refresh_token_hash)
     )
     just_replaced = (
         is_previous
@@ -448,7 +460,8 @@ def logout(auth_session: SigningOutSession, response: Response, db: DbSession) -
 def logout_everywhere(
     auth_session: SigningOutSession, response: Response, db: DbSession
 ) -> None:
-    db.execute(delete(AuthSession).where(AuthSession.user_id == auth_session.user_id))
+    db.execute(delete(AuthSession).where(
+        AuthSession.user_id == auth_session.user_id))
     db.commit()
     clear_refresh_cookie(response)
 
@@ -492,3 +505,79 @@ def change_password(
         )
     )
     db.commit()
+
+# SIGN IN WITH GOOGLE (see api/google_login.py)
+
+
+def require_google() -> None:
+    if not google_login.GOOGLE_ENABLED:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+
+
+def google_failed() -> RedirectResponse:
+    """Back to the login page, which shows that Google sign-in did not work."""
+    return RedirectResponse(
+        f"{google_login.APP_URL}/login?error=google",
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
+
+
+@router.get("/google/login", include_in_schema=False)
+async def google_login_start(request: Request) -> RedirectResponse:
+    """Send the browser to Google's sign-in page."""
+    require_google()
+    # The same limit as password logins. A redirect, not a 429, because the
+    # user clicked a link and would otherwise see raw JSON.
+    if LOGIN_ATTEMPTS_PER_IP.acquire(client_ip(request)) is not None:
+        return google_failed()
+    return await google_login.oauth.google.authorize_redirect(
+        request, google_login.GOOGLE_REDIRECT_URI
+    )
+
+
+@router.get("/google/callback", include_in_schema=False)
+async def google_login_callback(
+    request: Request,
+    db: DbSession,
+    refresh_token: Annotated[str | None, Cookie(
+        alias=REFRESH_COOKIE_NAME)] = None,
+) -> RedirectResponse:
+    """Google sends the browser back here after the user signed in or cancelled.
+
+    Authlib checks the state value, swaps the code for tokens and checks the
+    ID token (signature, issuer, audience, expiry, nonce). Then the user is
+    signed in exactly as after a password login: a new session, and the
+    refresh cookie. The web app picks the session up from the cookie, so no
+    token ever goes in a URL.
+    """
+    require_google()
+    try:
+        token = await google_login.oauth.google.authorize_access_token(request)
+        claims = token.get("userinfo") or {}
+        user = await run_in_threadpool(google_login.user_for_google, claims, db)
+    except Exception:
+        # Cancelled at Google, an old or forged callback, a token that fails a
+        # check, or Google unreachable: in every case nobody is signed in.
+        # The reason only goes to the log, never to the browser.
+        logger.warning("Google sign-in failed", exc_info=True)
+        return google_failed()
+    # The database work runs in a thread, like in the other (sync) routes
+    return await run_in_threadpool(sign_in_after_google, user, refresh_token, db)
+
+
+def sign_in_after_google(
+    user: User, refresh_token: str | None, db: Session
+) -> RedirectResponse:
+    """Start a session as /auth/token does, and send the browser to the app."""
+    # The new cookie replaces the old one, so end the session of the old cookie
+    old_session = session_for_refresh_cookie(refresh_token, db)
+    if old_session is not None:
+        db.delete(old_session)
+    auth_session, cookie_value = start_session(user.id, db)
+
+    response = RedirectResponse(
+        f"{google_login.APP_URL}/fields", status_code=status.HTTP_303_SEE_OTHER
+    )
+    response.headers["Cache-Control"] = "no-store"
+    set_refresh_cookie(response, cookie_value, auth_session.expires_at)
+    return response

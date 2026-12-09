@@ -9,10 +9,12 @@ from api.db.models.user import User
 
 
 class OAuthAccount(Base):
-    #A login at another site (Google) that belongs to one of our users.
+    # A login at another site (Google) that belongs to one of our users.
 
     __tablename__ = "oauth_accounts"
-    __table_args__ = (UniqueConstraint("provider", "subject"),) #1 google account can only belong to 1 user
+    __table_args__ = (
+        UniqueConstraint("provider", "subject"),
+    )  # 1 google account can only belong to 1 user
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(

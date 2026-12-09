@@ -1,15 +1,3 @@
-from api.routers.stubs import router as stubs_router
-from api.routers.settings import router as settings_router
-from api.routers.jobs import router as jobs_router
-from api.routers.health import router as health_router
-from api.routers.fields import router as fields_router
-from api.routers.field_results import router as field_results_router
-from api.routers.auth import router as auth_router
-from api.routers.auth import REFRESH_COOKIE_PATH, REFRESH_COOKIE_SECURE
-from api import google_login
-from starlette.middleware.sessions import SessionMiddleware
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi import FastAPI
 import os
 from pathlib import Path
 
@@ -17,8 +5,38 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parents[4] / ".env")
 
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.sessions import SessionMiddleware
 
-app = FastAPI(title="Agricultural Data API")
+from api import google_login
+from api.routers.auth import REFRESH_COOKIE_PATH, REFRESH_COOKIE_SECURE
+from api.routers.auth import router as auth_router
+from api.routers.field_results import router as field_results_router
+from api.routers.fields import router as fields_router
+from api.routers.health import router as health_router
+from api.routers.jobs import router as jobs_router
+from api.routers.settings import router as settings_router
+from api.routers.stubs import router as stubs_router
+
+
+def docs_urls(app_env: str | None) -> dict[str, str | None]:
+    """The interactive docs and the schema, only on a dev machine.
+
+    On the cloud they would list every route to anyone (S4-36 follow-up 12).
+    `make api-types` reads /openapi.json from the dev API, which has
+    APP_ENV=development in the repo's .env, so it keeps working.
+    """
+    if app_env == "development":
+        return {
+            "docs_url": "/docs",
+            "redoc_url": "/redoc",
+            "openapi_url": "/openapi.json",
+        }
+    return {"docs_url": None, "redoc_url": None, "openapi_url": None}
+
+
+app = FastAPI(title="Agricultural Data API", **docs_urls(os.getenv("APP_ENV")))
 
 
 def cors_origins(value: str) -> list[str]:
@@ -34,8 +52,7 @@ def cors_origins(value: str) -> list[str]:
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=cors_origins(
-        os.getenv("CORS_ORIGINS", "http://localhost:5173")),
+    allow_origins=cors_origins(os.getenv("CORS_ORIGINS", "http://localhost:5173")),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
