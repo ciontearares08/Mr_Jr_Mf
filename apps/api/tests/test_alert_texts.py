@@ -1,4 +1,3 @@
-
 import datetime as dt
 from types import SimpleNamespace
 
@@ -18,6 +17,7 @@ def test_sensitive_stage_ahead_within_14_days() -> None:
     }
 
     assert sensitive_stage_ahead(stages, dt.date(2027, 6, 1)) is True
+
 
 def test_sensitive_stage_ahead_outside_14_days() -> None:
     stages = {
@@ -42,8 +42,10 @@ def test_sensitive_stage_ahead_on_demo_date() -> None:
 
     assert sensitive_stage_ahead(stages, dt.date(2027, 6, 1)) is True
 
+
 def test_sensitive_stage_ahead_when_stage_is_missing() -> None:
     assert sensitive_stage_ahead({}, dt.date(2027, 6, 1)) is False
+
 
 def test_alert_text_soil_water_low() -> None:
     alert = Alert(
@@ -62,6 +64,7 @@ def test_alert_text_soil_water_low() -> None:
         "Soil water is low. Consider whether irrigation is needed.",
     )
 
+
 def test_alert_text_waterlogging() -> None:
     alert = Alert(
         id=2,
@@ -79,6 +82,7 @@ def test_alert_text_waterlogging() -> None:
         "Excess water may affect crop development. Check field drainage.",
     )
 
+
 def test_alert_text_sensitive_stage() -> None:
     alert = Alert(
         id=3,
@@ -95,6 +99,7 @@ def test_alert_text_sensitive_stage() -> None:
         "Sensitive growth stage approaching",
         "Anthesis is expected around 12 June.",
     )
+
 
 def test_field_summary() -> None:
     alert = Alert(

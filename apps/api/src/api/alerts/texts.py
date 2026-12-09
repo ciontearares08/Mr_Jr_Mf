@@ -1,4 +1,3 @@
-
 """Farmer-facing text for crop alerts."""
 
 from api.schemas.overview import Alert, AlertRule, Overview
@@ -26,7 +25,6 @@ def alert_text(alert: Alert) -> tuple[str, str]:
         )
 
     raise ValueError(f"Unsupported alert rule: {alert.rule}")
-
 
 
 def field_summary(overview: Overview) -> str:
