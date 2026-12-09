@@ -2,10 +2,18 @@ import type { Polygon as GeoJSONPolygon } from "geojson";
 import type { components } from "@/shared/api-types";
 import { isBoundaryValid } from "../validations/boundaryValidation";
 import { isInsideDenmark } from "../validations/denmarkAreaValidation";
+import {
+  defaultSowing,
+  emptySowing,
+  sowingBody,
+  sowingError,
+  type SowingInput,
+  type SowingRange,
+} from "../validations/sowingValidation";
 
 export type WizardStep = 1 | 2 | 3 | 4;
 
-type SowingWindow = components["schemas"]["SowingWindow"];
+type FieldCreate = components["schemas"]["FieldCreate"];
 
 /* The outline of the field, as one value, so only real combinations exist.
   It is worked out once per change in SET_GEOMETRY, so a render does not run
@@ -31,30 +39,43 @@ export interface CreateFieldWizardState {
     holds the last complete outline, which is not what the user sees, so Next
     is off until the rows are complete again or the tab is closed. */
   boundaryDraftIncomplete: boolean;
-  sowingDate: string | null;
-  sowingWindow: SowingWindow | null;
+  sowing: SowingInput;
+  /* The allowed sowing days, worked out from the demo date. null until the
+    demo date has loaded, and the sowing step waits for it. */
+  sowingRange: SowingRange | null;
 }
 
 export type CreateFieldWizardAction =
   | { type: "SET_NAME"; name: string }
   | { type: "SET_GEOMETRY"; geometry: GeoJSONPolygon | null }
   | { type: "SET_BOUNDARY_DRAFT"; complete: boolean }
-  | {
-      type: "SET_SOWING";
-      sowingDate: string | null;
-      sowingWindow: SowingWindow | null;
-    }
+  | { type: "SET_SOWING"; sowing: SowingInput }
+  | { type: "SET_SOWING_RANGE"; range: SowingRange }
   | { type: "NEXT_STEP" }
   | { type: "PREV_STEP" }
   | { type: "GO_TO_STEP"; step: WizardStep };
+
+/* Where creating the field stands, on the Confirm step:
+
+    idle --Create--> saving --201--> created (the first job runs: useJob)
+                            --error--> error --Create--> saving ...
+
+  Once created, the field exists, so the wizard cannot go back or create it
+  again. A failed job is queued again with a new job id (POST
+  /fields/{id}/jobs). */
+export type FieldCreation =
+  | { status: "idle" }
+  | { status: "saving" }
+  | { status: "error"; message: string }
+  | { status: "created"; fieldId: number; jobId: string };
 
 export const initialWizardState: CreateFieldWizardState = {
   step: 1,
   name: "",
   boundary: { kind: "none" },
   boundaryDraftIncomplete: false,
-  sowingDate: null,
-  sowingWindow: null,
+  sowing: emptySowing,
+  sowingRange: null,
 };
 
 export function boundaryOf(geometry: GeoJSONPolygon | null): Boundary {
@@ -97,6 +118,13 @@ export function canAdvanceFromStep(
         (boundary.kind === "outside" && !boundary.rejected))
     );
   }
+  if (step === 3) {
+    return (
+      state.sowingRange !== null &&
+      sowingError(state.sowing, state.sowingRange) === null
+    );
+  }
+  // Step 4 has no Next: it creates the field (see fieldCreateBody)
   return false;
 }
 
@@ -125,6 +153,26 @@ export function canReachStep(
   return true;
 }
 
+/* The body of POST /fields, or null while a step before Confirm is not done.
+  The geometry goes through as [lon, lat] pairs, the API's GeoJSONPolygon. */
+export function fieldCreateBody(
+  state: CreateFieldWizardState,
+): FieldCreate | null {
+  if (!canReachStep(state, 4) || state.boundary.kind !== "inside") {
+    return null;
+  }
+  return {
+    name: state.name.trim(),
+    geometry: {
+      type: "Polygon",
+      coordinates: state.boundary.geometry.coordinates.map((ring) =>
+        ring.map(([lon, lat]) => [lon, lat] as [number, number]),
+      ),
+    },
+    ...sowingBody(state.sowing),
+  };
+}
+
 // function that helps create the field
 export function createFieldWizardReducer(
   state: CreateFieldWizardState,
@@ -150,10 +198,16 @@ export function createFieldWizardReducer(
       return { ...state, boundaryDraftIncomplete: incomplete };
     }
     case "SET_SOWING":
+      return { ...state, sowing: action.sowing };
+    case "SET_SOWING_RANGE":
       return {
         ...state,
-        sowingDate: action.sowingDate,
-        sowingWindow: action.sowingWindow,
+        sowingRange: action.range,
+        // Start from the demo seed's dates, unless the user already typed some
+        sowing:
+          state.sowing === emptySowing
+            ? defaultSowing(action.range)
+            : state.sowing,
       };
     case "NEXT_STEP": {
       if (state.step >= 4 || !canAdvanceFromStep(state, state.step)) {

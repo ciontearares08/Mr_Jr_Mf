@@ -63,7 +63,7 @@ function signedIn(token: Token): void {
   });
 }
 
-async function errorDetail(response: Response): Promise<string> {
+export async function errorDetail(response: Response): Promise<string> {
   try {
     const body = await response.json();
     if (typeof body.detail === "string") {
