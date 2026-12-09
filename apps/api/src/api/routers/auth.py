@@ -21,8 +21,20 @@ from uuid import UUID, uuid4
 
 import jwt
 from email_validator import EmailNotValidError
+<<<<<<< HEAD
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Response, status
 from fastapi.responses import RedirectResponse
+=======
+from fastapi import (
+    APIRouter,
+    Cookie,
+    Depends,
+    HTTPException,
+    Request,
+    Response,
+    status,
+)
+>>>>>>> origin/main
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from jwt.exceptions import InvalidTokenError
 from psycopg.errors import UniqueViolation
@@ -36,6 +48,7 @@ from api import google_login
 from api.db.models.auth_session import AuthSession
 from api.db.models.user import User
 from api.db.session import get_db
+from api.rate_limit import RateLimiter, check
 from api.schemas.user import (
     EmailChange,
     PasswordChange,
@@ -56,6 +69,14 @@ JWT_ISSUER = "agriculture-api"
 JWT_AUDIENCE = "agriculture-web"
 ACCESS_TOKEN_LIFETIME = timedelta(minutes=15)
 SESSION_LIFETIME = timedelta(days=30)
+
+# Rate limits for the public login and sign-up (S4-36 follow-up 10). Failed
+# logins count per email, so one account cannot be guessed at speed from many
+# addresses. Every login and sign-up counts per IP address, so one address
+# cannot try many accounts or create accounts in bulk.
+LOGIN_FAILURES_PER_EMAIL = RateLimiter(limit=10, window_seconds=15 * 60)
+LOGIN_ATTEMPTS_PER_IP = RateLimiter(limit=30, window_seconds=5 * 60)
+SIGNUPS_PER_IP = RateLimiter(limit=10, window_seconds=60 * 60)
 
 REFRESH_COOKIE_NAME = "refresh_token"
 # The browser only sends the cookie to /auth/*, not with every API request.
@@ -344,13 +365,40 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 SigningOutSession = Annotated[AuthSession, Depends(get_signing_out_session)]
 
 
+def client_ip(request: Request) -> str:
+    """The caller's address, as the proxy in front of the API saw it.
+
+    Cloud Run adds the caller's address at the end of X-Forwarded-For, after
+    any value the caller sent. The last entry is the only one a caller cannot
+    choose. Uvicorn (--forwarded-allow-ips='*' in the Dockerfile) puts the
+    first entry in request.client, so that one is not used here. Without the
+    header (make api-dev, the tests), the address of the connection is used.
+    """
+    forwarded = request.headers.get("x-forwarded-for", "")
+    last = forwarded.rsplit(",", 1)[-1].strip()
+    if last:
+        return last
+    return request.client.host if request.client else "unknown"
+
+
+def email_key(raw_email: str) -> str:
+    """The email as the database stores it, so Bob@x.dk and bob@x.dk count
+    as one account. A string that is no email still gets a key."""
+    try:
+        return normalize_email(raw_email)
+    except EmailNotValidError:
+        return raw_email.strip().casefold()
+
+
 # ROUTES
 @router.post(
     "/register",
     response_model=UserRead,
     status_code=status.HTTP_201_CREATED,
 )
-def register_user(data: UserCreate, db: DbSession) -> UserRead:
+def register_user(data: UserCreate, request: Request, db: DbSession) -> UserRead:
+    check(SIGNUPS_PER_IP.acquire(client_ip(request)))
+
     user = User(
         email=data.email,
         password_hash=hash_password(data.password),
@@ -365,15 +413,25 @@ def register_user(data: UserCreate, db: DbSession) -> UserRead:
 @router.post("/token", response_model=Token)
 def login(
     form: Annotated[OAuth2PasswordRequestForm, Depends()],
+    request: Request,
     response: Response,
     db: DbSession,
     refresh_token: Annotated[str | None, Cookie(
         alias=REFRESH_COOKIE_NAME)] = None,
 ) -> Token:
+    # Checked before the password, so a blocked caller learns nothing about it.
+    # The attempt counts as a failure before the password is checked, and a
+    # correct password removes it again. Requests sent at the same moment
+    # therefore cannot all pass while the slow password check runs.
+    check(LOGIN_ATTEMPTS_PER_IP.acquire(client_ip(request)))
+    email = email_key(form.username)
+    check(LOGIN_FAILURES_PER_EMAIL.acquire(email))
+
     user = authenticate_user(form.username, form.password, db)
 
     if user is None:
         raise unauthorized("Incorrect email or password")
+    LOGIN_FAILURES_PER_EMAIL.forget(email)
 
     # The new cookie replaces the old one, so end the session of the old cookie
     old_session = session_for_refresh_cookie(refresh_token, db)

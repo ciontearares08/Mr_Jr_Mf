@@ -73,3 +73,13 @@ def test_every_answer_has_the_security_headers(client: TestClient) -> None:
         assert headers["x-content-type-options"] == "nosniff"
         assert headers["x-frame-options"] == "DENY"
         assert headers["strict-transport-security"] == "max-age=31536000"
+
+
+def test_the_content_security_policy_allows_only_this_site_and_the_map_tiles(
+    client: TestClient,
+) -> None:
+    csp = client.get("/").headers["content-security-policy"]
+
+    assert "script-src 'self';" in csp
+    assert "https://tile.openstreetmap.org" in csp
+    assert "frame-ancestors 'none'" in csp

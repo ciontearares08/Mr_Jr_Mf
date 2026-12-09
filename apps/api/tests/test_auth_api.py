@@ -513,3 +513,83 @@ def test_change_email_wrong_current_password_fails(
     )
 
     assert response.status_code == 400
+
+
+# Rate limits (S4-36 follow-up 10)
+
+
+def test_too_many_wrong_passwords_block_the_email(
+    client: TestClient, email: str
+) -> None:
+    register(client, email)
+    for _ in range(auth.LOGIN_FAILURES_PER_EMAIL.limit):
+        assert login(client, email, "wrong password!!").status_code == 401
+
+    blocked = login(client, email)  # even the right password waits now
+
+    assert blocked.status_code == 429
+    assert int(blocked.headers["Retry-After"]) > 0
+    assert blocked.json()["detail"].startswith("Too many attempts.")
+
+
+def test_failures_count_per_email_whatever_its_case(
+    client: TestClient, email: str
+) -> None:
+    register(client, email)
+    for _ in range(auth.LOGIN_FAILURES_PER_EMAIL.limit):
+        login(client, email.upper(), "wrong password!!")
+
+    assert login(client, email).status_code == 429
+
+
+def test_a_successful_login_clears_the_failures(client: TestClient, email: str) -> None:
+    register(client, email)
+    for _ in range(auth.LOGIN_FAILURES_PER_EMAIL.limit - 1):
+        login(client, email, "wrong password!!")
+    assert login(client, email).status_code == 200
+
+    for _ in range(auth.LOGIN_FAILURES_PER_EMAIL.limit - 1):
+        assert login(client, email, "wrong password!!").status_code == 401
+    assert login(client, email).status_code == 200
+
+
+def test_too_many_logins_from_one_address_are_blocked(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(auth.LOGIN_ATTEMPTS_PER_IP, "limit", 3)
+    for number in range(3):
+        assert login(client, f"nobody{number}@example.com").status_code == 401
+
+    assert login(client, "nobody3@example.com").status_code == 429
+
+
+def test_a_forged_forwarded_address_does_not_dodge_the_limit(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cloud Run adds the real address after what the caller sent."""
+    monkeypatch.setattr(auth.LOGIN_ATTEMPTS_PER_IP, "limit", 3)
+
+    def login_as(number: int) -> httpx.Response:
+        return client.post(
+            "/auth/token",
+            data={"username": f"nobody{number}@example.com", "password": PASSWORD},
+            headers={"X-Forwarded-For": f"10.0.0.{number}, 203.0.113.7"},
+        )
+
+    for number in range(3):
+        assert login_as(number).status_code == 401
+
+    assert login_as(3).status_code == 429
+
+
+def test_too_many_sign_ups_from_one_address_are_blocked(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(auth.SIGNUPS_PER_IP, "limit", 2)
+    assert register(client, f"{uuid.uuid4().hex}@example.com").status_code == 201
+    assert register(client, f"{uuid.uuid4().hex}@example.com").status_code == 201
+
+    response = register(client, f"{uuid.uuid4().hex}@example.com")
+
+    assert response.status_code == 429
+    assert "Retry-After" in response.headers
