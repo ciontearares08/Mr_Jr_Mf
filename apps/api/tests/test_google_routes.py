@@ -5,16 +5,29 @@ returns the claims of an ID token that Authlib would have checked.
 """
 
 import uuid
+from collections.abc import Iterator
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
 from starlette.responses import RedirectResponse
 
 from api import google_login
+from api.db.demo_seed import upsert_demo_user
+from api.db.session import get_db
+from api.main import app
 from api.routers import auth
 
 APP_URL = "http://app.test"
+
+
+@pytest.fixture
+def client(db: Session) -> Iterator[TestClient]:
+    """Like the shared client, but on https so the Secure refresh cookie is sent."""
+    app.dependency_overrides[get_db] = lambda: db
+    yield TestClient(app, base_url="https://testserver")
+    app.dependency_overrides.clear()
 
 
 class FakeGoogle:
@@ -69,8 +82,7 @@ def test_login_sends_the_browser_to_google(
     response = client.get("/auth/google/login", follow_redirects=False)
 
     assert response.status_code in (302, 307)
-    assert response.headers["location"].startswith(
-        "https://accounts.google.com/")
+    assert response.headers["location"].startswith("https://accounts.google.com/")
 
 
 def test_login_has_the_password_login_limit(
@@ -133,3 +145,65 @@ def test_a_failed_callback_signs_nobody_in(
     assert response.status_code == 303
     assert response.headers["location"] == f"{APP_URL}/login?error=google"
     assert auth.REFRESH_COOKIE_NAME not in client.cookies
+
+
+# USERS WITHOUT A PASSWORD (Google only)
+def google_user_headers(client: TestClient) -> dict[str, str]:
+    """Sign in a new Google-only user and return their auth headers."""
+    callback(client)
+    token = client.post("/auth/refresh").json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_me_says_whether_the_user_has_a_password(
+    client: TestClient, google: FakeGoogle
+) -> None:
+    headers = google_user_headers(client)
+
+    assert client.get("/auth/me", headers=headers).json()["has_password"] is False
+
+
+def test_a_google_only_user_cannot_log_in_with_a_password(
+    client: TestClient, google: FakeGoogle
+) -> None:
+    callback(client)
+
+    response = client.post(
+        "/auth/token",
+        data={"username": google.claims["email"], "password": "any password"},
+    )
+
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Incorrect email or password"
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/auth/email", {"email": "new@example.com", "current_password": "x"}),
+        (
+            "/auth/password",
+            {"current_password": "x", "new_password": "a new long password"},
+        ),
+    ],
+)
+def test_a_google_only_user_cannot_change_email_or_password(
+    client: TestClient, google: FakeGoogle, path: str, body: dict[str, str]
+) -> None:
+    headers = google_user_headers(client)
+
+    response = client.patch(path, json=body, headers=headers)
+
+    assert response.status_code == 400
+    assert "Google" in response.json()["detail"]
+
+
+def test_the_demo_seed_gives_a_google_only_user_its_password(
+    client: TestClient, google: FakeGoogle, db: Session
+) -> None:
+    callback(client)
+
+    user = upsert_demo_user(db, str(google.claims["email"]), "the demo password")
+
+    assert user.has_password
+    assert auth.verify_password("the demo password", user.password_hash)

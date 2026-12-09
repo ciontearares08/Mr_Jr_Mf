@@ -23,3 +23,8 @@ class User(Base):
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+    @property
+    def has_password(self) -> bool:
+        """False for a user who only signs in with Google."""
+        return self.password_hash is not None

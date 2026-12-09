@@ -21,10 +21,6 @@ from uuid import UUID, uuid4
 
 import jwt
 from email_validator import EmailNotValidError
-<<<<<<< HEAD
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Response, status
-from fastapi.responses import RedirectResponse
-=======
 from fastapi import (
     APIRouter,
     Cookie,
@@ -34,7 +30,7 @@ from fastapi import (
     Response,
     status,
 )
->>>>>>> origin/main
+from fastapi.responses import RedirectResponse
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from jwt.exceptions import InvalidTokenError
 from psycopg.errors import UniqueViolation
@@ -98,8 +94,7 @@ DUMMY_HASH = password_hasher.hash("dummy-password-needed-for-timing")
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/token")
 # For sign-out, which also works with only the refresh cookie
-optional_oauth2_scheme = OAuth2PasswordBearer(
-    tokenUrl="auth/token", auto_error=False)
+optional_oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/token", auto_error=False)
 
 DbSession = Annotated[Session, Depends(get_db)]
 
@@ -109,7 +104,12 @@ def hash_password(password: str) -> str:
     return password_hasher.hash(password)
 
 
-def verify_password(password: str, stored_hash: str) -> bool:
+def verify_password(password: str, stored_hash: str | None) -> bool:
+    """False for a user without a password (Google only), after the same work."""
+    if stored_hash is None:
+        # Hash anyway, so the response time does not show the user has no password
+        password_hasher.verify(password, DUMMY_HASH)
+        return False
     return password_hasher.verify(password, stored_hash)
 
 
@@ -313,6 +313,12 @@ def get_current_user(
 
 
 def check_current_password(user: User, password: str) -> None:
+    if user.password_hash is None:
+        # A Google-only user has no current password to confirm the change with
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This account signs in with Google and has no password",
+        )
     if not verify_password(password, user.password_hash):
         # 400, not 401: a 401 would make the frontend think it was signed out
         raise HTTPException(
@@ -341,8 +347,7 @@ def commit_unique_email(db: Session) -> None:
 def get_signing_out_session(
     token: Annotated[str | None, Depends(optional_oauth2_scheme)],
     db: DbSession,
-    refresh_token: Annotated[str | None, Cookie(
-        alias=REFRESH_COOKIE_NAME)] = None,
+    refresh_token: Annotated[str | None, Cookie(alias=REFRESH_COOKIE_NAME)] = None,
 ) -> AuthSession:
     """The session from the access token, or else from the refresh cookie.
 
@@ -416,8 +421,7 @@ def login(
     request: Request,
     response: Response,
     db: DbSession,
-    refresh_token: Annotated[str | None, Cookie(
-        alias=REFRESH_COOKIE_NAME)] = None,
+    refresh_token: Annotated[str | None, Cookie(alias=REFRESH_COOKIE_NAME)] = None,
 ) -> Token:
     # Checked before the password, so a blocked caller learns nothing about it.
     # The attempt counts as a failure before the password is checked, and a
@@ -448,8 +452,7 @@ def login(
 def refresh(
     response: Response,
     db: DbSession,
-    refresh_token: Annotated[str | None, Cookie(
-        alias=REFRESH_COOKIE_NAME)] = None,
+    refresh_token: Annotated[str | None, Cookie(alias=REFRESH_COOKIE_NAME)] = None,
 ) -> Token:
     parsed = parse_refresh_cookie(refresh_token)
     if parsed is None:
@@ -458,8 +461,7 @@ def refresh(
 
     # Lock the row so two refreshes of the same session run one after the other
     auth_session = db.scalar(
-        select(AuthSession).where(
-            AuthSession.id == session_id).with_for_update()
+        select(AuthSession).where(AuthSession.id == session_id).with_for_update()
     )
     now = datetime.now(UTC)
     if auth_session is None or auth_session.expires_at <= now:
@@ -468,11 +470,9 @@ def refresh(
     delete_expired_sessions(db, now)
 
     presented_hash = hash_refresh_secret(secret)
-    is_current = secrets.compare_digest(
-        presented_hash, auth_session.refresh_token_hash)
+    is_current = secrets.compare_digest(presented_hash, auth_session.refresh_token_hash)
     is_previous = auth_session.previous_refresh_token_hash is not None and (
-        secrets.compare_digest(
-            presented_hash, auth_session.previous_refresh_token_hash)
+        secrets.compare_digest(presented_hash, auth_session.previous_refresh_token_hash)
     )
     just_replaced = (
         is_previous
@@ -518,8 +518,7 @@ def logout(auth_session: SigningOutSession, response: Response, db: DbSession) -
 def logout_everywhere(
     auth_session: SigningOutSession, response: Response, db: DbSession
 ) -> None:
-    db.execute(delete(AuthSession).where(
-        AuthSession.user_id == auth_session.user_id))
+    db.execute(delete(AuthSession).where(AuthSession.user_id == auth_session.user_id))
     db.commit()
     clear_refresh_cookie(response)
 
@@ -564,6 +563,7 @@ def change_password(
     )
     db.commit()
 
+
 # SIGN IN WITH GOOGLE (see api/google_login.py)
 
 
@@ -597,8 +597,7 @@ async def google_login_start(request: Request) -> RedirectResponse:
 async def google_login_callback(
     request: Request,
     db: DbSession,
-    refresh_token: Annotated[str | None, Cookie(
-        alias=REFRESH_COOKIE_NAME)] = None,
+    refresh_token: Annotated[str | None, Cookie(alias=REFRESH_COOKIE_NAME)] = None,
 ) -> RedirectResponse:
     """Google sends the browser back here after the user signed in or cancelled.
 
