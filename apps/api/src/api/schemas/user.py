@@ -44,6 +44,12 @@ class UserRead(BaseModel):
     has_password: bool
 
 
+class AuthProviders(BaseModel):
+    """The other ways to sign in that are on (GET /auth/providers)."""
+
+    google: bool
+
+
 class Token(BaseModel):
     access_token: str
     token_type: Literal["bearer"] = "bearer"

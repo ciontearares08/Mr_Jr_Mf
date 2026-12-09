@@ -76,6 +76,18 @@ def test_the_routes_are_off_without_a_client_id(
     assert client.get(path, follow_redirects=False).status_code == 404
 
 
+@pytest.mark.parametrize("enabled", [True, False])
+def test_providers_says_whether_google_is_on(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, enabled: bool
+) -> None:
+    monkeypatch.setattr(google_login, "GOOGLE_ENABLED", enabled)
+
+    response = client.get("/auth/providers")
+
+    assert response.status_code == 200
+    assert response.json() == {"google": enabled}
+
+
 def test_login_sends_the_browser_to_google(
     client: TestClient, google: FakeGoogle
 ) -> None:
@@ -103,7 +115,7 @@ def test_callback_signs_in_and_goes_to_the_app(
     response = callback(client)
 
     assert response.status_code == 303
-    assert response.headers["location"] == f"{APP_URL}/fields"
+    assert response.headers["location"] == f"{APP_URL}/login/google"
     assert response.headers["cache-control"] == "no-store"
     assert auth.REFRESH_COOKIE_NAME in client.cookies
     # The web app gets its access token from the cookie, as after a reload

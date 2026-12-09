@@ -46,6 +46,7 @@ from api.db.models.user import User
 from api.db.session import get_db
 from api.rate_limit import RateLimiter, check
 from api.schemas.user import (
+    AuthProviders,
     EmailChange,
     PasswordChange,
     Token,
@@ -580,6 +581,12 @@ def google_failed() -> RedirectResponse:
     )
 
 
+@router.get("/providers", response_model=AuthProviders)
+def auth_providers() -> AuthProviders:
+    """Which other ways to sign in are on, so the web app only shows those."""
+    return AuthProviders(google=google_login.GOOGLE_ENABLED)
+
+
 @router.get("/google/login", include_in_schema=False)
 async def google_login_start(request: Request) -> RedirectResponse:
     """Send the browser to Google's sign-in page."""
@@ -632,8 +639,11 @@ def sign_in_after_google(
         db.delete(old_session)
     auth_session, cookie_value = start_session(user.id, db)
 
+    # A page of the web app that picks the session up from the cookie and then
+    # goes where a password login goes (the newest field, or /start)
     response = RedirectResponse(
-        f"{google_login.APP_URL}/fields", status_code=status.HTTP_303_SEE_OTHER
+        f"{google_login.APP_URL}/login/google",
+        status_code=status.HTTP_303_SEE_OTHER,
     )
     response.headers["Cache-Control"] = "no-store"
     set_refresh_cookie(response, cookie_value, auth_session.expires_at)
