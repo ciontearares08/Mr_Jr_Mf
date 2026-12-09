@@ -43,6 +43,10 @@ export interface CreateFieldWizardState {
   /* The allowed sowing days, worked out from the demo date. null until the
     demo date has loaded, and the sowing step waits for it. */
   sowingRange: SowingRange | null;
+  /* true once Next was pressed on the sowing step. The step starts filled in
+    with valid dates, so without this it would show as done before the user
+    has even seen it. */
+  sowingConfirmed: boolean;
 }
 
 export type CreateFieldWizardAction =
@@ -76,6 +80,7 @@ export const initialWizardState: CreateFieldWizardState = {
   boundaryDraftIncomplete: false,
   sowing: emptySowing,
   sowingRange: null,
+  sowingConfirmed: false,
 };
 
 export function boundaryOf(geometry: GeoJSONPolygon | null): Boundary {
@@ -136,6 +141,9 @@ export function isStepComplete(
 ): boolean {
   if (step === 2) {
     return state.boundary.kind === "inside" && !state.boundaryDraftIncomplete;
+  }
+  if (step === 3) {
+    return state.sowingConfirmed && canAdvanceFromStep(state, 3);
   }
   return canAdvanceFromStep(state, step);
 }
@@ -220,6 +228,7 @@ export function createFieldWizardReducer(
       return {
         ...state,
         step: (state.step + 1) as WizardStep,
+        sowingConfirmed: state.sowingConfirmed || state.step === 3,
       };
     }
     case "PREV_STEP": {
