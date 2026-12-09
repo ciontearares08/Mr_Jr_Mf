@@ -41,9 +41,12 @@ class FakeGoogle:
         }
         self.error: Exception | None = None
 
-    async def authorize_redirect(self, request: object, redirect_uri: str):
+    async def authorize_redirect(
+        self, request: object, redirect_uri: str, **params: str
+    ):
+        query = "&".join(f"{key}={value}" for key, value in params.items())
         return RedirectResponse(
-            f"https://accounts.google.com/o/oauth2/v2/auth?redirect_uri={redirect_uri}"
+            f"https://accounts.google.com/o/oauth2/v2/auth?redirect_uri={redirect_uri}&{query}"
         )
 
     async def authorize_access_token(self, request: object) -> dict[str, object]:
@@ -95,6 +98,7 @@ def test_login_sends_the_browser_to_google(
 
     assert response.status_code in (302, 307)
     assert response.headers["location"].startswith("https://accounts.google.com/")
+    assert "prompt=select_account" in response.headers["location"]
 
 
 def test_login_has_the_password_login_limit(

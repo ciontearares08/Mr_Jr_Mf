@@ -596,7 +596,11 @@ async def google_login_start(request: Request) -> RedirectResponse:
     if LOGIN_ATTEMPTS_PER_IP.acquire(client_ip(request)) is not None:
         return google_failed()
     return await google_login.oauth.google.authorize_redirect(
-        request, google_login.GOOGLE_REDIRECT_URI
+        request,
+        google_login.GOOGLE_REDIRECT_URI,
+        # Always show Google's account chooser, so a shared computer does not
+        # silently sign in as the last Google account used in this browser
+        prompt="select_account",
     )
 
 
