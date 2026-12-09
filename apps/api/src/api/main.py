@@ -1,3 +1,15 @@
+from api.routers.stubs import router as stubs_router
+from api.routers.settings import router as settings_router
+from api.routers.jobs import router as jobs_router
+from api.routers.health import router as health_router
+from api.routers.fields import router as fields_router
+from api.routers.field_results import router as field_results_router
+from api.routers.auth import router as auth_router
+from api.routers.auth import REFRESH_COOKIE_PATH, REFRESH_COOKIE_SECURE
+from api import google_login
+from starlette.middleware.sessions import SessionMiddleware
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi import FastAPI
 import os
 from pathlib import Path
 
@@ -5,16 +17,6 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parents[4] / ".env")
 
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-
-from api.routers.auth import router as auth_router
-from api.routers.field_results import router as field_results_router
-from api.routers.fields import router as fields_router
-from api.routers.health import router as health_router
-from api.routers.jobs import router as jobs_router
-from api.routers.settings import router as settings_router
-from api.routers.stubs import router as stubs_router
 
 app = FastAPI(title="Agricultural Data API")
 
@@ -32,10 +34,22 @@ def cors_origins(value: str) -> list[str]:
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=cors_origins(os.getenv("CORS_ORIGINS", "http://localhost:5173")),
+    allow_origins=cors_origins(
+        os.getenv("CORS_ORIGINS", "http://localhost:5173")),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+)
+
+# Short-lived cookie that remembers the Google sign-in between the redirect and the callback
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=google_login.SESSION_SECRET_KEY,
+    session_cookie=google_login.SESSION_COOKIE_NAME,
+    max_age=google_login.SESSION_MAX_AGE_SECONDS,
+    path=REFRESH_COOKIE_PATH.rstrip("/") + "/google",
+    same_site="lax",
+    https_only=REFRESH_COOKIE_SECURE,
 )
 
 app.include_router(health_router)
