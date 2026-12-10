@@ -366,7 +366,19 @@ export interface paths {
         };
         /** Read Demo Date */
         get: operations["read_demo_date_settings_demo_date_get"];
-        put?: never;
+        /**
+         * Move Demo Date
+         * @description Move the demo date and queue a new job for every field. Presenter only.
+         *
+         *     The date must be in the replayed season, 1 September 2025 to 31 August
+         *     2026. Every field gets the job of its inputs on the new date. When a field
+         *     already has a queued, running or done job for those inputs, for example
+         *     after the date moves back, that job is reused (see api.jobs.queue).
+         *
+         *     The route does not download weather. The worker loads the missing days of
+         *     each field before its job (S4-32), so a DMI outage cannot stop the move.
+         */
+        put: operations["move_demo_date_settings_demo_date_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -475,6 +487,14 @@ export interface components {
              * Format: date
              */
             max: string;
+        };
+        /** DemoDateUpdate */
+        DemoDateUpdate: {
+            /**
+             * Demo Date
+             * Format: date
+             */
+            demo_date: string;
         };
         /** EmailChange */
         EmailChange: {
@@ -1077,6 +1097,11 @@ export interface components {
             id: string;
             /** Email */
             email: string;
+            /**
+             * Is Presenter
+             * @description Only a presenter can move the demo date (PUT /settings/demo-date)
+             */
+            is_presenter: boolean;
             /**
              * Created At
              * Format: date-time
@@ -1764,6 +1789,44 @@ export interface operations {
                 content: {
                     "application/json": string;
                 };
+            };
+        };
+    };
+    move_demo_date_settings_demo_date_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DemoDateUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
+            };
+            /** @description The user is not a presenter */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The date is not in the replayed season */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
