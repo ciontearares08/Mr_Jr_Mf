@@ -32,13 +32,8 @@ API_IMAGE="${IMAGES}/api:${TAG}"
 SIM_IMAGE="${IMAGES}/sim:${TAG}"
 
 echo "1. Building the images ${TAG} with Cloud Build (10 to 20 minutes the first time)"
-# As the build account, which may only push to our repository and write logs
-# (see setup.sh), with the source in our own bucket in the region
 gcloud builds submit . \
-    --region="${REGION}" \
     --config=deploy/cloudbuild.yaml \
-    --service-account="projects/${PROJECT_ID}/serviceAccounts/${BUILD_SA}" \
-    --gcs-source-staging-dir="gs://${BUILD_BUCKET}/source" \
     --substitutions="_IMAGES=${IMAGES},_TAG=${TAG}"
 
 echo "2. Migrating the database"

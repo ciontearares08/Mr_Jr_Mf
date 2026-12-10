@@ -136,8 +136,7 @@ The DMI API needs no key. The Copernicus key comes with S6-37: create the secret
 
 - Each part runs as its own service account with only its own roles. The sim has no roles, and only the worker may call it.
 - Only the migrations connect to the database as `postgres`. The site, the worker and the demo seed connect as `agri_app`, which can read and write rows but cannot change tables, create users or install extensions. The `agri-db-user` job in `deploy.sh` keeps its rights up to date after each migration, and sends Postgres only a SCRAM hash of its password, never the password itself.
-- Cloud Build runs as `agri-build`, which may only push to the `agriculture` repository, write build logs and read the uploaded source. The source goes to a bucket in the region that deletes it after a week.
-- The base images are pinned by digest and uv by version, so a build always starts from the same files. Dependabot opens a pull request each week when a base image or a GitHub Action has a new version.
+- The base images are pinned by digest and uv by version, so a build always starts from the same files. Dependabot opens a pull request each month when a base image or a GitHub Action has a new version.
 - The database has no authorized networks, accepts only encrypted connections, and has deletion protection.
 - Every answer of the site has security headers (`nosniff`, no framing, HSTS), and no path outside the built web app can be read.
 - The API allows no cross-site calls on the cloud, because `CORS_ORIGINS` is empty. `APP_ENV` is not set, so the dev-only database tools refuse to run.

@@ -33,9 +33,7 @@ gcloud services enable \
     cloudbuild.googleapis.com \
     compute.googleapis.com \
     secretmanager.googleapis.com \
-    iam.googleapis.com \
-    storage.googleapis.com \
-    logging.googleapis.com
+    iam.googleapis.com
 
 echo "2. Image repository ${REPO}"
 if ! gcloud artifacts repositories describe "${REPO}" --location="${REGION}" >/dev/null 2>&1; then
@@ -120,27 +118,11 @@ fi
 # then give only the service account that uses it access, as below.
 
 echo "5. Service accounts"
-for sa in "${API_SA}" "${WORKER_SA}" "${SIM_SA}" "${MIGRATE_SA}" "${BUILD_SA}"; do
+for sa in "${API_SA}" "${WORKER_SA}" "${SIM_SA}" "${MIGRATE_SA}"; do
     if ! gcloud iam service-accounts describe "${sa}" >/dev/null 2>&1; then
         gcloud iam service-accounts create "${sa%%@*}" --display-name="Runs ${sa%%@*}"
     fi
 done
-
-echo "6. Bucket ${BUILD_BUCKET} for the build source"
-# gcloud builds submit uploads the source here. Its own default bucket would
-# be in the US and readable by more accounts. Old uploads are deleted after a week.
-if ! gcloud storage buckets describe "gs://${BUILD_BUCKET}" >/dev/null 2>&1; then
-    gcloud storage buckets create "gs://${BUILD_BUCKET}" \
-        --location="${REGION}" \
-        --uniform-bucket-level-access \
-        --public-access-prevention
-fi
-# Set on every run, so a run that stopped after creating the bucket cannot
-# leave it without the rule
-lifecycle_file="$(mktemp)"
-printf '{"rule":[{"action":{"type":"Delete"},"condition":{"age":7}}]}' >"${lifecycle_file}"
-gcloud storage buckets update "gs://${BUILD_BUCKET}" --lifecycle-file="${lifecycle_file}"
-rm -f "${lifecycle_file}"
 
 # A new service account can take a minute or more before IAM knows it, and
 # until then a role binding for it fails. Run the command again until it works.
@@ -157,7 +139,7 @@ retry() {
     return 1
 }
 
-echo "7. Roles"
+echo "6. Roles"
 # API, worker and migrations connect to Cloud SQL
 for sa in "${API_SA}" "${WORKER_SA}" "${MIGRATE_SA}"; do
     retry gcloud projects add-iam-policy-binding "${PROJECT_ID}" \

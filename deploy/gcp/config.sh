@@ -30,17 +30,10 @@ SQL_CONNECTION="${PROJECT_ID}:${REGION}:${SQL_INSTANCE}"
 #   sim      none
 #   migrate  Cloud SQL, the database-url (postgres) and app-db-password secrets
 #            (runs the migrations and makes the app's database user)
-#   build    pushing to the image repository, writing build logs, reading the
-#            uploaded source (Cloud Build runs as this account)
 API_SA="agri-api@${PROJECT_ID}.iam.gserviceaccount.com"
 WORKER_SA="agri-worker@${PROJECT_ID}.iam.gserviceaccount.com"
 SIM_SA="agri-sim@${PROJECT_ID}.iam.gserviceaccount.com"
 MIGRATE_SA="agri-migrate@${PROJECT_ID}.iam.gserviceaccount.com"
-BUILD_SA="agri-build@${PROJECT_ID}.iam.gserviceaccount.com"
-
-# Bucket in the region for the source that gcloud builds submit uploads. Only
-# the build account may read it.
-BUILD_BUCKET="${PROJECT_ID}-agri-build-source"
 
 # Secret Manager names
 # database-url connects as postgres (migrations only), database-url-app as
