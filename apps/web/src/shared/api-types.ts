@@ -626,7 +626,7 @@ export interface components {
             id: string;
             /** Field Id */
             field_id: number;
-            /** @description running while any run is running, queued while any run waits, done when every run is done, otherwise failed */
+            /** @description running while any run is running, queued while any run waits, done when at least 80% of the runs are done, otherwise failed */
             status: components["schemas"]["JobStatus"];
             /**
              * Error
@@ -667,7 +667,7 @@ export interface components {
             demo_date: string | null;
             /**
              * N Runs
-             * @description How many weather seasons the job runs
+             * @description How many weather seasons the job runs, one run per season
              */
             n_runs: number;
             /**

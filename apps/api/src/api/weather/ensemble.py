@@ -8,7 +8,15 @@ the APSIM runs over the members gives the date ranges and the daily bands.
 
 As D moves later, more of every member is observed weather, so the members
 agree more and the ranges narrow. On the last day of the season, every member
-is the observed season.
+is the observed season up to 31 August.
+
+The members run on past 31 August, to 31 October (simulation_end). A field that
+is sown late in a cool season ripens in September, and the sim fails a run
+that ends before the crop is ripe. APSIM stops at harvest ripe, so the extra
+days change nothing for a crop that ripens earlier. The days after 31 August
+are always after D, so they come from the past season of each member, and its
+weather is stored: September 2019 follows the 2018/19 season, for example.
+The pages still show the season from 1 September to 31 August.
 
 The seasons and N come from S3-05: N = 10, the seasons 2015/16 to 2024/25. Their
 weather starts on HISTORY_START in api.weather.store.
@@ -60,6 +68,13 @@ def season_dates(season: str) -> tuple[dt.date, dt.date]:
     return dt.date(first_year, 9, 1), dt.date(first_year + 1, 8, 31)
 
 
+def simulation_end(season: str) -> dt.date:
+    """Return the last day of weather the members of a season get: 31 October
+    after the season ends."""
+    _, season_end = season_dates(season)
+    return dt.date(season_end.year, 10, 31)
+
+
 def same_day_in(date: dt.date, years_back: int) -> dt.date:
     """Return the same calendar day `years_back` years earlier.
 
@@ -83,8 +98,9 @@ def build_ensemble(
 ) -> dict[str, list[MetRow]]:
     """Return the weather of each member, by past season, in the order of seasons.
 
-    Every member has one row for every day of the observed season, oldest
-    first. The rows up to and including demo_date are the same in every member.
+    Every member has one row for every day from the start of the observed
+    season to simulation_end, oldest first. The rows up to and including
+    demo_date are the same in every member.
 
     Raises ValueError when demo_date is not in the observed season, or when a
     season is not before the observed season.
@@ -98,23 +114,24 @@ def build_ensemble(
     if not seasons:
         raise ValueError("The ensemble needs at least one past season")
 
-    observed_dates = dates_between(start, end)
+    member_dates = dates_between(start, simulation_end(observed_season))
     shifts = {season: years_before(season, start) for season in seasons}
 
-    # One query for everything: the observed season and every past season
+    # One query for everything: the observed season and every past season. The
+    # past days are all before the end of the observed season.
     oldest_needed = start.replace(year=start.year - max(shifts.values()))
     weather = {row.date: row for row in stored_rows(db, cell_id, oldest_needed, end)}
 
-    observed = [met_row(date, weather.get(date)) for date in observed_dates]
-    known_days = sum(1 for date in observed_dates if date <= demo_date)
+    known = [date for date in member_dates if date <= demo_date]
+    observed = [met_row(date, weather.get(date)) for date in known]
 
     ensemble = {}
     for season, years_back in shifts.items():
         future = [
             met_row(date, weather.get(same_day_in(date, years_back)))
-            for date in observed_dates[known_days:]
+            for date in member_dates[len(known) :]
         ]
-        ensemble[season] = observed[:known_days] + future
+        ensemble[season] = observed + future
     return ensemble
 
 

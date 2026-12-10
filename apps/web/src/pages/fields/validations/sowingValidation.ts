@@ -35,8 +35,8 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
   demo date 2026-03-15 is in the 2025/26 season, so 1 September to 30
   November 2025.
 
-  Until the ensemble (S5-31), every job runs the 2025/26 season
-  (OBSERVED_SEASON in apps/api/src/api/jobs/field_jobs.py). That is the same
+  Every member of the ensemble (S5-31) runs on the dates of the 2025/26 season
+  (OBSERVED_SEASON in apps/api/src/api/weather/ensemble.py). That is the same
   season as long as the demo date stays between 1 September 2025 and 31 August
   2026, which it does until the demo date can be moved (S5-33). */
 export function sowingRangeFor(demoDate: string): SowingRange {
