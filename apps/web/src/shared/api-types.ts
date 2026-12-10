@@ -374,6 +374,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/fields/{field_id}/join-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Join Code
+         * @description Make a new join code. The old code of the field stops working.
+         */
+        post: operations["create_join_code_fields__field_id__join_code_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fields/{field_id}/allowed-emails": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Allowed Emails */
+        get: operations["list_allowed_emails_fields__field_id__allowed_emails_get"];
+        put?: never;
+        /** Add Allowed Email */
+        post: operations["add_allowed_email_fields__field_id__allowed_emails_post"];
+        /** Remove Allowed Email */
+        delete: operations["remove_allowed_email_fields__field_id__allowed_emails_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -425,6 +464,20 @@ export interface components {
              * @description Open alerts, most severe first
              */
             items: components["schemas"]["Alert"][];
+        };
+        /** AllowedEmailCreate */
+        AllowedEmailCreate: {
+            /** Email */
+            email: string;
+            role: components["schemas"]["FieldRole"];
+        };
+        /** AllowedEmailRead */
+        AllowedEmailRead: {
+            /** Email */
+            email: string;
+            role: components["schemas"]["FieldRole"];
+            /** Used At */
+            used_at: string | null;
         };
         /** Body_login_auth_token_post */
         Body_login_auth_token_post: {
@@ -482,6 +535,11 @@ export interface components {
             email: string;
             /** Current Password */
             current_password: string;
+        };
+        /** EmailInput */
+        EmailInput: {
+            /** Email */
+            email: string;
         };
         /** FieldCreate */
         FieldCreate: {
@@ -682,6 +740,18 @@ export interface components {
             created_at: string;
             /** Finished At */
             finished_at: string | null;
+        };
+        /** JoinCodeRead */
+        JoinCodeRead: {
+            /** Code */
+            code: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Expires At */
+            expires_at: string | null;
         };
         /** Metric */
         Metric: {
@@ -1763,6 +1833,136 @@ export interface operations {
                 };
                 content: {
                     "application/json": string;
+                };
+            };
+        };
+    };
+    create_join_code_fields__field_id__join_code_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                field_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JoinCodeRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_allowed_emails_fields__field_id__allowed_emails_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                field_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AllowedEmailRead"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_allowed_email_fields__field_id__allowed_emails_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                field_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AllowedEmailCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AllowedEmailRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_allowed_email_fields__field_id__allowed_emails_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                field_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
