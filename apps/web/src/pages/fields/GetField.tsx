@@ -8,6 +8,7 @@ import CurrentStageCard from "@/components/overview/CurrentStageCard";
 import UpcomingStagesCard from "@/components/overview/UpcomingStagesCard";
 import YieldCard from "@/components/overview/YieldCard";
 import RatingsCard from "@/components/overview/RatingsCard";
+import AlertList from "@/components/overview/AlertList";
 
 function formatDate(date: string): string {
   return new Date(`${date}T00:00:00`).toLocaleDateString("en-GB", {
@@ -74,14 +75,23 @@ export default function GetField() {
     );
   }
 
-  return (
+    return (
     <section className="space-y-6">
       <div>
         <h1 className="text-3xl font-bold text-primary">Field Overview</h1>
+
+        {overview.summary?.text && (
+          <p className="mt-2 text-base text-muted-foreground">
+            {overview.summary.text}
+          </p>
+        )}
+
         <p className="mt-2 text-sm text-muted-foreground">
           As of {formatDate(overview.as_of)}
         </p>
       </div>
+
+      <AlertList alerts={overview.alerts.items} />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <CurrentStageCard
@@ -98,3 +108,4 @@ export default function GetField() {
     </section>
   );
 }
+
