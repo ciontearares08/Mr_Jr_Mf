@@ -76,8 +76,8 @@ SESSION_LIFETIME = timedelta(days=30)
 LOGIN_FAILURES_PER_EMAIL = RateLimiter(limit=10, window_seconds=15 * 60)
 LOGIN_ATTEMPTS_PER_IP = RateLimiter(limit=30, window_seconds=5 * 60)
 SIGNUPS_PER_IP = RateLimiter(limit=10, window_seconds=60 * 60)
-# Each confirmation email costs part of the Gmail account's daily limit, so a
-# user can only ask for a few more (S9-04)
+# Each confirmation email counts against the daily limit of the email service
+# (300 on the free Brevo plan), so a user can only ask for a few more (S9-04)
 VERIFY_EMAILS_PER_USER = RateLimiter(limit=3, window_seconds=60 * 60)
 
 REFRESH_COOKIE_NAME = "refresh_token"

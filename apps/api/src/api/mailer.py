@@ -1,10 +1,15 @@
 """Sends the app's emails through SMTP (S9-04).
 
-On the cloud the app sends through a Gmail account made for the project:
-smtp.gmail.com on port 587 with STARTTLS, and an app password of that account
-(Google account > Security > 2-Step Verification > App passwords). Cloud Run
-blocks only port 25, so 587 works. A normal Gmail account can send to about
-500 recipients per day, far more than the demo needs.
+On the cloud the app sends through Brevo's SMTP relay: smtp-relay.brevo.com on
+port 587 with STARTTLS. Cloud Run blocks only port 25, so 587 works. The free
+Brevo plan sends 300 emails per day, far more than the demo needs.
+
+In Brevo, under SMTP & API, the SMTP tab shows the login (an address like
+...@smtp-brevo.com) and makes the SMTP key, which is the password. The login
+is not the sender: MAIL_FROM must be a sender that is verified in Brevo
+(Senders, domains and dedicated IPs), or Brevo refuses the email.
+
+Any other SMTP server works with SMTP_HOST and SMTP_PORT.
 
 Sending is on only when SMTP_USERNAME is set. Without it (make api-dev, the
 tests, CI) nothing is sent, and on a dev machine (APP_ENV=development) the
@@ -17,17 +22,27 @@ import smtplib
 import ssl
 from email.message import EmailMessage
 
+import certifi
+
 logger = logging.getLogger(__name__)
 
-SMTP_HOST = os.environ.get("SMTP_HOST", "smtp.gmail.com").strip()
+SMTP_HOST = os.environ.get("SMTP_HOST", "smtp-relay.brevo.com").strip()
 SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
 SMTP_USERNAME = os.environ.get("SMTP_USERNAME", "").strip()
-SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
-# The sender the user sees. Gmail only allows its own address or an alias of it.
-MAIL_FROM = os.environ.get("MAIL_FROM", "").strip() or SMTP_USERNAME
 SMTP_TIMEOUT_SECONDS = 15
 
 EMAIL_ENABLED = bool(SMTP_USERNAME)
+
+if EMAIL_ENABLED:
+    # With sending on, both must be set. A KeyError at start is clearer than
+    # emails that fail later.
+    SMTP_PASSWORD = os.environ["SMTP_PASSWORD"]
+    # The sender the user sees, for example "Wheat app <name@example.com>".
+    # It must be verified in Brevo.
+    MAIL_FROM = os.environ["MAIL_FROM"].strip()
+else:
+    SMTP_PASSWORD = ""
+    MAIL_FROM = ""
 LOG_EMAILS = not EMAIL_ENABLED and os.environ.get("APP_ENV") == "development"
 
 
@@ -53,7 +68,9 @@ def send_email(to: str, subject: str, text: str) -> bool:
     message.set_content(text)
     try:
         with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=SMTP_TIMEOUT_SECONDS) as smtp:
-            smtp.starttls(context=ssl.create_default_context())
+            # certifi's CA list, not the system one: the uv Python cannot find the
+            # system list on some Linux setups (NixOS), and then every send fails
+            smtp.starttls(context=ssl.create_default_context(cafile=certifi.where()))
             smtp.login(SMTP_USERNAME, SMTP_PASSWORD)
             smtp.send_message(message)
     except (smtplib.SMTPException, OSError):
