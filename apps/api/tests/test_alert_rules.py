@@ -7,7 +7,9 @@ def _make_sw_day(day: datetime.date, pct: float) -> dict[str, object]:
     return {"date": day, "usable_water_pct": pct}
 
 
-def _make_layer_day(day: datetime.date, l0: float, l1: float, l2: float) -> dict[str, object]:
+def _make_layer_day(
+    day: datetime.date, l0: float, l1: float, l2: float
+) -> dict[str, object]:
     return {
         "date": day,
         "layers": [

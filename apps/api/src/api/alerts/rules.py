@@ -73,8 +73,16 @@ def _root_zone_usable_water_pct(day: Any, limits: Any) -> float | None:
         return None
 
     rz_limits = _get(limits, "root_zone") or _get(limits, "root") or limits
-    min_val = _get(rz_limits, "ll15") if _get(rz_limits, "ll15") is not None else _get(rz_limits, "min", 0.0)
-    max_val = _get(rz_limits, "dul") if _get(rz_limits, "dul") is not None else _get(rz_limits, "max")
+    min_val = (
+        _get(rz_limits, "ll15")
+        if _get(rz_limits, "ll15") is not None
+        else _get(rz_limits, "min", 0.0)
+    )
+    max_val = (
+        _get(rz_limits, "dul")
+        if _get(rz_limits, "dul") is not None
+        else _get(rz_limits, "max")
+    )
     if max_val is None or float(max_val) <= float(min_val):
         return None
 
