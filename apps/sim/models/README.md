@@ -146,3 +146,13 @@ Known limits:
 ## Stages
 
 `stages.json` lists each stage name in the `stage` column, with a short farmer name and its Zadoks code.
+
+## Rating Limits (S4-37)
+
+Thresholds used by `api.crop.ratings.rate()` to map crop indicators to `Worst`, `Poor`, `OK`, `Good`, and `Great`.
+
+| Metric | Worst | Poor | OK | Good | Great | Source |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `lai_at_flowering` | < 2.0 | 2.0 to < 3.0 | 3.0 to < 4.0 | 4.0 to < 6.0 | >= 6.0 | S4-37 baseline; peak LAI in Kumar et al. 2023 (Plants 12:986) / Danish calibration (~4.2–7.5 at >= 150 kg N/ha) |
+| `yield_t_ha` | < 4.0 | 4.0 to < 5.5 | 5.5 to < 7.0 | 7.0 to < 9.0 | >= 9.0 | S4-37 baseline (`8.5` t/ha = `Good`, `> 9.0` t/ha = `Great`); Kumar et al. 2023 Danish winter wheat trial yields |
+| `usable_water_pct` | < 25% | 25% to < 35% | 35% to < 50% | — (50% starts Great) | >= 50% | S4-37 baseline using `(water - CLL) / (DUL - CLL) * 100` with `LL15` / `DUL` from Kumar et al. 2023 & APSIM soil profile |
