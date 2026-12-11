@@ -38,18 +38,37 @@ gcloud builds submit . \
 
 echo "2. Migrating the database"
 # Migrations run here as a job, not when the API starts: two API instances
-# that start at the same time would race.
+# that start at the same time would race. They are the only part that
+# connects as postgres, because they change the tables.
 gcloud run jobs deploy "${MIGRATE_JOB}" \
     --image="${API_IMAGE}" \
     --region="${REGION}" \
-    --service-account="${API_SA}" \
+    --service-account="${MIGRATE_SA}" \
     --set-cloudsql-instances="${SQL_CONNECTION}" \
     --set-secrets="DATABASE_URL=${SECRET_DATABASE_URL}:latest" \
+    --set-env-vars="DB_POOL_SIZE=1,DB_MAX_OVERFLOW=0" \
     --command=alembic \
     --args=upgrade,head \
     --max-retries=0 \
     --task-timeout=10m
 gcloud run jobs execute "${MIGRATE_JOB}" --region="${REGION}" --wait
+
+echo "2b. The app's database user ${APP_DB_USER}"
+# Creates or updates the user that the site, the worker and the seed connect
+# as, with only the rights to read and write rows. Runs after the migrations,
+# so the rights also cover tables a migration just created.
+gcloud run jobs deploy "${DB_USER_JOB}" \
+    --image="${API_IMAGE}" \
+    --region="${REGION}" \
+    --service-account="${MIGRATE_SA}" \
+    --set-cloudsql-instances="${SQL_CONNECTION}" \
+    --set-secrets="DATABASE_URL=${SECRET_DATABASE_URL}:latest,APP_DB_PASSWORD=${SECRET_APP_DB_PASSWORD}:latest" \
+    --set-env-vars="APP_DB_USER=${APP_DB_USER},DB_POOL_SIZE=1,DB_MAX_OVERFLOW=0" \
+    --command=python \
+    --args=-m,api.db.app_user \
+    --max-retries=0 \
+    --task-timeout=5m
+gcloud run jobs execute "${DB_USER_JOB}" --region="${REGION}" --wait
 
 echo "3. Sim service (private: only the worker may call it)"
 # 2 CPUs and 2 GiB, as measured in S3-05. APSIM's own limit is 300 s per run
@@ -82,7 +101,8 @@ echo "4. The site: the web app, and the API under /api"
 # Cloud SQL's smallest machine allows about 25 connections, and Cloud SQL keeps
 # a few of them for itself. The pool sizes keep every process together below
 # that: 2 API instances with 4 + 2 each (12), the worker with 2 + 1 (3), the
-# demo seed with 2 + 1 (3), and the migrations with 1. That is 19. Raise
+# demo seed with 2 + 1 (3), and the migrations and the user job with 1 each
+# (they never run at the same time). That is 19. Raise
 # SQL_TIER before you raise --max-instances or a pool size.
 # CORS_ORIGINS is empty: the page and the API are on the same site, so no
 # other site may call the API with the user's cookie.
@@ -93,7 +113,7 @@ gcloud run deploy "${API_SERVICE}" \
     --service-account="${API_SA}" \
     --allow-unauthenticated \
     --set-cloudsql-instances="${SQL_CONNECTION}" \
-    --set-secrets="DATABASE_URL=${SECRET_DATABASE_URL}:latest,JWT_SECRET_KEY=${SECRET_JWT}:latest" \
+    --set-secrets="DATABASE_URL=${SECRET_DATABASE_URL_APP}:latest,JWT_SECRET_KEY=${SECRET_JWT}:latest" \
     --set-env-vars="CORS_ORIGINS=,REFRESH_COOKIE_PATH=/api/auth,DB_POOL_SIZE=4,DB_MAX_OVERFLOW=2" \
     --memory=512Mi \
     --min-instances=0 \
@@ -107,11 +127,28 @@ gcloud run worker-pools deploy "${WORKER_POOL}" \
     --region="${REGION}" \
     --service-account="${WORKER_SA}" \
     --set-cloudsql-instances="${SQL_CONNECTION}" \
-    --set-secrets="DATABASE_URL=${SECRET_DATABASE_URL}:latest" \
+    --set-secrets="DATABASE_URL=${SECRET_DATABASE_URL_APP}:latest" \
     --set-env-vars="SIM_URL=${SIM_URL},SIM_ID_TOKEN=true,DB_POOL_SIZE=2,DB_MAX_OVERFLOW=1" \
     --command=python \
     --args=-m,api.jobs.worker \
     --instances=1
+
+echo "6. Only the migrations may read the postgres URL"
+# Before follow-up 11 the site and the worker read database-url. Taken away
+# only now, after their new revisions use database-url-app: a cold start of
+# an old revision still needs it. Removes a binding only if it is there, and
+# any error stops the deploy, so the access is never left in place unseen.
+for sa in "${API_SA}" "${WORKER_SA}"; do
+    has_access="$(gcloud secrets get-iam-policy "${SECRET_DATABASE_URL}" \
+        --flatten="bindings[].members" \
+        --filter="bindings.role=roles/secretmanager.secretAccessor AND bindings.members=serviceAccount:${sa}" \
+        --format="value(bindings.members)")"
+    if [[ -n "${has_access}" ]]; then
+        gcloud secrets remove-iam-policy-binding "${SECRET_DATABASE_URL}" \
+            --member="serviceAccount:${sa}" \
+            --role=roles/secretmanager.secretAccessor >/dev/null
+    fi
+done
 
 echo
 echo "Deployed ${TAG}"
