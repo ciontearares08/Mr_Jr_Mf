@@ -330,6 +330,39 @@ def test_overview_ranges_over_several_runs(
     }
 
 
+def test_a_done_job_with_a_failed_run_ranges_over_the_runs_that_worked(
+    client: TestClient, db: Session, field_id: int, owner: dict[str, str]
+) -> None:
+    # 4 of 5 runs worked: 80%, so the job is done (S5-31)
+    job_id = uuid.uuid4()
+    for i, season in enumerate(["2016/17", "2017/18", "2018/19", "2019/20"]):
+        add_run(db, field_id, job_id, season, final_yield=6000 + 1000 * i)
+    add_run(db, field_id, job_id, "2020/21", status=RunStatus.failed)
+
+    data = overview(client, field_id, owner)
+
+    assert data["metrics"]["predicted_yield"]["value"] == {
+        "min": 6000.0,
+        "median": 7500.0,
+        "max": 9000.0,
+    }
+
+
+def test_a_job_with_too_many_failed_runs_is_not_shown(
+    client: TestClient, db: Session, field_id: int, owner: dict[str, str]
+) -> None:
+    # 3 of 5 runs worked: 60%, so the job failed
+    job_id = uuid.uuid4()
+    for season in ["2016/17", "2017/18", "2018/19"]:
+        add_run(db, field_id, job_id, season)
+    for season in ["2019/20", "2020/21"]:
+        add_run(db, field_id, job_id, season, status=RunStatus.failed)
+
+    response = client.get(f"/fields/{field_id}/overview", headers=owner)
+
+    assert response.status_code == 409
+
+
 def test_overview_shows_the_stored_weather_of_the_demo_date(
     client: TestClient, db: Session, field_id: int, owner: dict[str, str]
 ) -> None:

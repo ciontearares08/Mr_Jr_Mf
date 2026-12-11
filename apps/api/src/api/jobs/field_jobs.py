@@ -12,10 +12,7 @@ from sqlalchemy.orm import Session
 from api.db.models.field import Field
 from api.jobs.queue import job_hash, queue_job
 from api.results import RESULTS_VERSION
-
-# The season the app replays. Until the ensemble (S5-31), a job has one run with
-# the observed weather of this season.
-OBSERVED_SEASON = "2025/26"
+from api.weather.ensemble import ENSEMBLE_SEASONS
 
 
 def job_inputs(field: Field, demo_date: dt.date) -> dict[str, object]:
@@ -45,10 +42,14 @@ def job_inputs(field: Field, demo_date: dt.date) -> dict[str, object]:
 def queue_field_job(db: Session, field: Field, demo_date: dt.date) -> uuid.UUID:
     """Queue a job for the field and return its id. Does not commit.
 
+    The job has one run per past season of the ensemble (S5-31). Each run gets
+    the observed weather up to the demo date, then the weather of its season
+    (see api.weather.ensemble).
+
     If a queued, running or finished job has the same inputs, its id comes
     back and nothing is queued (see api.jobs.queue).
     """
-    return queue_job(db, field.id, [OBSERVED_SEASON], job_inputs(field, demo_date))
+    return queue_job(db, field.id, ENSEMBLE_SEASONS, job_inputs(field, demo_date))
 
 
 def current_inputs_hash(field: Field, demo_date: dt.date) -> str:
@@ -57,4 +58,4 @@ def current_inputs_hash(field: Field, demo_date: dt.date) -> str:
     The pages use it to find the field's current job (see
     api.jobs.status.current_job_runs).
     """
-    return job_hash(job_inputs(field, demo_date), [OBSERVED_SEASON])
+    return job_hash(job_inputs(field, demo_date), ENSEMBLE_SEASONS)

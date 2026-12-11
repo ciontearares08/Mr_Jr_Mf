@@ -20,7 +20,7 @@ class JobRead(BaseModel):
     status: JobStatus = Field(
         description=(
             "running while any run is running, queued while any run waits, done "
-            "when every run is done, otherwise failed"
+            "when at least 80% of the runs are done, otherwise failed"
         )
     )
     error: str | None = Field(
@@ -38,7 +38,9 @@ class JobSummary(BaseModel):
     id: uuid.UUID
     status: JobStatus
     demo_date: datetime.date | None = Field(description="The demo date the job ran for")
-    n_runs: int = Field(description="How many weather seasons the job runs")
+    n_runs: int = Field(
+        description="How many weather seasons the job runs, one run per season"
+    )
     runtime_ms: int | None = Field(
         description="How long the APSIM run took, None until it finished"
     )

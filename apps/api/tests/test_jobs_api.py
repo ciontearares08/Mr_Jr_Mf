@@ -11,6 +11,8 @@ from sqlalchemy.orm import Session
 
 from api.db.models.app_setting import AppSetting
 from api.db.models.simulation import RunStatus, SimulationRun
+from api.results import RESULTS_VERSION
+from api.weather.ensemble import ENSEMBLE_SEASONS
 
 SQUARE = [
     [10.38, 55.40],
@@ -73,15 +75,16 @@ def finish(
 
 
 def test_a_new_field_queues_its_first_job(created: dict, db: Session) -> None:
-    [run] = runs_of_job(db, created["job_id"])
+    runs = runs_of_job(db, created["job_id"])
 
-    assert run.field_id == created["id"]
-    assert run.season == "2025/26"
-    assert run.status == RunStatus.queued
+    # One run per past season of the ensemble
+    assert [run.season for run in runs] == list(ENSEMBLE_SEASONS)
+    assert {run.field_id for run in runs} == {created["id"]}
+    assert {run.status for run in runs} == {RunStatus.queued}
     # The worker reads the sowing window and the run history the demo date
-    assert run.inputs == {
+    assert runs[0].inputs == {
         "demo_date": "2026-03-15",
-        "results_version": 2,
+        "results_version": RESULTS_VERSION,
         "sowing_window": {"start": "2025-09-15", "end": "2025-10-15"},
     }
 
@@ -93,10 +96,10 @@ def test_a_field_with_a_sowing_date_queues_it(
 
     created = client.post("/fields", json=body, headers=owner).json()
 
-    [run] = runs_of_job(db, created["job_id"])
+    run = runs_of_job(db, created["job_id"])[0]
     assert run.inputs == {
         "demo_date": "2026-03-15",
-        "results_version": 2,
+        "results_version": RESULTS_VERSION,
         "sowing_date": "2025-10-01",
     }
 
@@ -183,7 +186,7 @@ def test_the_run_history_lists_the_jobs_newest_first(
     assert jobs[0]["runtime_ms"] is None
     assert jobs[1]["status"] == "done"
     assert jobs[1]["demo_date"] == "2026-03-15"
-    assert jobs[1]["n_runs"] == 1
+    assert jobs[1]["n_runs"] == len(ENSEMBLE_SEASONS)
     assert jobs[1]["runtime_ms"] == 2400
 
 
@@ -232,8 +235,9 @@ def test_the_owner_can_queue_a_failed_job_again(
     assert job["id"] != created["job_id"]
     assert job["status"] == "queued"
     # The same field inputs and demo date as the failed job
-    [run] = runs_of_job(db, job["id"])
-    assert run.inputs == runs_of_job(db, created["job_id"])[0].inputs
+    runs = runs_of_job(db, job["id"])
+    assert len(runs) == len(ENSEMBLE_SEASONS)
+    assert runs[0].inputs == runs_of_job(db, created["job_id"])[0].inputs
 
 
 @pytest.mark.parametrize("status", [RunStatus.queued, RunStatus.done])
@@ -257,7 +261,7 @@ def test_queueing_again_returns_the_job_that_did_not_fail(
         .select_from(SimulationRun)
         .where(SimulationRun.field_id == created["id"])
     )
-    assert count == 1
+    assert count == len(ENSEMBLE_SEASONS)
 
 
 def test_only_an_owner_can_queue_a_job_again(

@@ -17,13 +17,16 @@ from api.weather.ensemble import (
     ENSEMBLE_SEASONS,
     build_ensemble,
     same_day_in,
+    simulation_end,
 )
 from api.weather.store import HISTORY_START
 
 CELL = "10km_test_ensemble"
 FIRST_DAY = dt.date(2025, 9, 1)
 LAST_DAY = dt.date(2026, 8, 31)
-SEASON_DAYS = 365
+# The members run on to 31 October, 61 days after the season
+END_DAY = dt.date(2026, 10, 31)
+MEMBER_DAYS = 365 + 61
 
 
 def store_weather(db: Session, start: dt.date, end: dt.date) -> None:
@@ -63,12 +66,13 @@ def test_one_member_per_season_in_order(db: Session, weather: None) -> None:
     assert len(ensemble) == 10
 
 
-def test_every_member_has_every_day_of_the_season(db: Session, weather: None) -> None:
+def test_every_member_has_every_day_to_31_october(db: Session, weather: None) -> None:
     ensemble = build_ensemble(db, CELL, dt.date(2026, 3, 15))
 
+    assert simulation_end("2025/26") == END_DAY
     for rows in ensemble.values():
-        assert [row["date"] for row in rows] == dates_between(FIRST_DAY, LAST_DAY)
-        assert len(rows) == SEASON_DAYS
+        assert [row["date"] for row in rows] == dates_between(FIRST_DAY, END_DAY)
+        assert len(rows) == MEMBER_DAYS
         # No missing day: every value is there
         assert all(
             row[c] is not None for row in rows for c in ("radn", "maxt", "mint", "rain")
@@ -102,6 +106,19 @@ def test_after_the_demo_date_a_member_has_the_same_days_of_its_season(
     assert by_date[dt.date(2026, 3, 15)] == dt.date(2026, 3, 15)  # D is observed
     assert by_date[dt.date(2026, 3, 16)] == dt.date(2019, 3, 16)
     assert by_date[dt.date(2026, 8, 31)] == dt.date(2019, 8, 31)
+    # After the season: the autumn that followed the past season
+    assert by_date[dt.date(2026, 9, 1)] == dt.date(2019, 9, 1)
+    assert by_date[END_DAY] == dt.date(2019, 10, 31)
+
+
+def test_the_newest_past_season_ends_on_stored_observed_weather(
+    db: Session, weather: None
+) -> None:
+    # 2024/25 is followed by the autumn of 2025: the start of the observed season
+    rows = build_ensemble(db, CELL, dt.date(2026, 3, 15))["2024/25"]
+
+    assert source_date(rows[-1]) == dt.date(2025, 10, 31)
+    assert all(row["maxt"] is not None for row in rows)
 
 
 def test_29_february_of_a_past_season_is_dropped(db: Session, weather: None) -> None:
@@ -131,8 +148,11 @@ def test_on_the_last_day_every_member_is_the_observed_season(
 ) -> None:
     ensemble = build_ensemble(db, CELL, LAST_DAY)
 
+    season_days = len(dates_between(FIRST_DAY, LAST_DAY))
     for rows in ensemble.values():
-        assert all(source_date(row) == row["date"] for row in rows)
+        assert all(source_date(row) == row["date"] for row in rows[:season_days])
+        # September and October still come from the past season
+        assert all(source_date(row).year < 2026 for row in rows[season_days:])
 
 
 def test_on_the_first_day_only_that_day_is_observed(db: Session, weather: None) -> None:
@@ -160,7 +180,7 @@ def test_a_missing_stored_day_comes_back_as_none(db: Session, weather: None) -> 
         "mint": None,
         "rain": None,
     }
-    assert len(rows) == SEASON_DAYS
+    assert len(rows) == MEMBER_DAYS
 
 
 def test_custom_seasons(db: Session, weather: None) -> None:
