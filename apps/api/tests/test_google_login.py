@@ -1,6 +1,7 @@
 """Finding, linking and creating users for "Sign in with Google"."""
 
 import uuid
+from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import func, select
@@ -53,7 +54,11 @@ def test_the_same_google_account_finds_the_same_user(db: Session) -> None:
 
 def test_a_password_user_with_the_same_email_gets_linked(db: Session) -> None:
     email = f"{uuid.uuid4().hex[:12]}@example.com"
-    password_user = User(email=email, password_hash=hash_password("a long password"))
+    password_user = User(
+        email=email,
+        password_hash=hash_password("a long password"),
+        email_verified_at=datetime.now(UTC),
+    )
     db.add(password_user)
     db.commit()
 

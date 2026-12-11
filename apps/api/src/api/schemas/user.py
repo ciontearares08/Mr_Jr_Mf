@@ -42,6 +42,8 @@ class UserRead(BaseModel):
     # False for a user who only signs in with Google, so the web app can hide
     # the forms that ask for the current password
     has_password: bool
+    # False until the user opened the link in the confirmation email (S9-04)
+    email_verified: bool
 
 
 class AuthProviders(BaseModel):
