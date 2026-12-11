@@ -40,7 +40,11 @@ def rate(metric: str, value: float) -> str:
         supported = ", ".join(sorted(LIMITS))
         raise ValueError(f"Unknown metric {metric!r}. Expected one of: {supported}")
 
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+    ):
         raise ValueError(f"Invalid numeric value {value!r} for metric {metric!r}")
 
     bounds = LIMITS[metric]
