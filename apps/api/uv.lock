@@ -60,6 +60,7 @@ source = { editable = "." }
 dependencies = [
     { name = "alembic" },
     { name = "authlib" },
+    { name = "certifi" },
     { name = "email-validator" },
     { name = "fastapi" },
     { name = "geoalchemy2" },
@@ -90,6 +91,7 @@ dev = [
 requires-dist = [
     { name = "alembic", specifier = ">=1.20.0" },
     { name = "authlib", specifier = ">=1.9.11" },
+    { name = "certifi", specifier = ">=2026.10.23" },
     { name = "email-validator", specifier = ">=2.3.0" },
     { name = "fastapi", specifier = ">=0.141.1" },
     { name = "geoalchemy2", specifier = ">=0.20.0" },

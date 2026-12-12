@@ -23,6 +23,7 @@ import jwt
 from email_validator import EmailNotValidError
 from fastapi import (
     APIRouter,
+    BackgroundTasks,
     Cookie,
     Depends,
     HTTPException,
@@ -41,6 +42,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from api import google_login
+from api.auth import email_verification
 from api.db.models.auth_session import AuthSession
 from api.db.models.user import User
 from api.db.session import get_db
@@ -74,6 +76,9 @@ SESSION_LIFETIME = timedelta(days=30)
 LOGIN_FAILURES_PER_EMAIL = RateLimiter(limit=10, window_seconds=15 * 60)
 LOGIN_ATTEMPTS_PER_IP = RateLimiter(limit=30, window_seconds=5 * 60)
 SIGNUPS_PER_IP = RateLimiter(limit=10, window_seconds=60 * 60)
+# Each confirmation email counts against the daily limit of the email service
+# (300 on the free Brevo plan), so a user can only ask for a few more (S9-04)
+VERIFY_EMAILS_PER_USER = RateLimiter(limit=3, window_seconds=60 * 60)
 
 REFRESH_COOKIE_NAME = "refresh_token"
 # The browser only sends the cookie to /auth/*, not with every API request.
@@ -366,8 +371,23 @@ def get_signing_out_session(
     return auth_session
 
 
+def get_verified_user(user: Annotated[User, Depends(get_current_user)]) -> User:
+    """The current user, if they confirmed their email address (S9-04).
+
+    For routes that trust the address, like joining a field with a code
+    (S6-33), which checks it against the owner's list.
+    """
+    if user.email_verified_at is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Please confirm your email address first",
+        )
+    return user
+
+
 CurrentSession = Annotated[AuthSession, Depends(get_current_session)]
 CurrentUser = Annotated[User, Depends(get_current_user)]
+VerifiedUser = Annotated[User, Depends(get_verified_user)]
 SigningOutSession = Annotated[AuthSession, Depends(get_signing_out_session)]
 
 
@@ -402,7 +422,12 @@ def email_key(raw_email: str) -> str:
     response_model=UserRead,
     status_code=status.HTTP_201_CREATED,
 )
-def register_user(data: UserCreate, request: Request, db: DbSession) -> UserRead:
+def register_user(
+    data: UserCreate,
+    request: Request,
+    background: BackgroundTasks,
+    db: DbSession,
+) -> UserRead:
     check(SIGNUPS_PER_IP.acquire(client_ip(request)))
 
     user = User(
@@ -412,8 +437,48 @@ def register_user(data: UserCreate, request: Request, db: DbSession) -> UserRead
     db.add(user)
     commit_unique_email(db)
     db.refresh(user)
+    queue_verification_email(user, background)
 
     return UserRead.model_validate(user)
+
+
+def queue_verification_email(user: User, background: BackgroundTasks) -> None:
+    """Send the confirmation email after the response, so SMTP does not slow
+    the request down, and a failed email does not fail it."""
+    background.add_task(
+        email_verification.send_verification_email,
+        user.id,
+        user.email,
+        email_verification.verify_link(user),
+    )
+
+
+@router.get("/verify-email", include_in_schema=False)
+def verify_email(token: str, db: DbSession) -> RedirectResponse:
+    """The link in the confirmation email. Confirms the address and sends the
+    browser to the web app's /email-verified page, which shows the result
+    (?result=ok, expired or invalid). Not /login: that page sends a signed-in
+    user away, and most users open the link while they are signed in."""
+    result = email_verification.confirm_email(token, db)
+    response = RedirectResponse(
+        f"{email_verification.APP_URL}/email-verified?result={result}",
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    # The token is in this URL, so the next page must not send it on
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@router.post("/verify-email/resend", status_code=status.HTTP_204_NO_CONTENT)
+def resend_verification_email(user: CurrentUser, background: BackgroundTasks) -> None:
+    if user.email_verified_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Your email address is already confirmed",
+        )
+    check(VERIFY_EMAILS_PER_USER.acquire(str(user.id)))
+    queue_verification_email(user, background)
 
 
 @router.post("/token", response_model=Token)
@@ -530,12 +595,21 @@ def read_current_user(user: CurrentUser) -> UserRead:
 
 
 @router.patch("/email", response_model=UserRead)
-def change_email(data: EmailChange, user: CurrentUser, db: DbSession) -> UserRead:
+def change_email(
+    data: EmailChange, user: CurrentUser, background: BackgroundTasks, db: DbSession
+) -> UserRead:
     check_current_password(user, data.current_password)
 
-    user.email = data.email
+    changed = data.email != user.email
+    if changed:
+        user.email = data.email
+        # The new address is not confirmed yet. Links sent to the old one
+        # hold the old address, so they no longer work.
+        user.email_verified_at = None
     commit_unique_email(db)
     db.refresh(user)
+    if changed:
+        queue_verification_email(user, background)
 
     return UserRead.model_validate(user)
 
