@@ -594,6 +594,17 @@ def auth_providers() -> AuthProviders:
 async def google_login_start(request: Request) -> RedirectResponse:
     """Send the browser to Google's sign-in page."""
     require_google()
+    # Started on another address of the site: continue on the address Google
+    # sends back to, or the callback would not get the sign-in cookie set
+    # below. ?moved stops a loop if a proxy ever changed the address.
+    if (
+        not google_login.on_callback_address(request.url.netloc)
+        and "moved" not in request.query_params
+    ):
+        return RedirectResponse(
+            f"{google_login.login_uri()}?moved=1",
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
     # A redirect, not a 429, because the user clicked a link and would
     # otherwise see raw JSON
     if GOOGLE_LOGINS_PER_IP.acquire(client_ip(request)) is not None:

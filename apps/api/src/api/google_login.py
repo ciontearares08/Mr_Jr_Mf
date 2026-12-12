@@ -14,6 +14,7 @@ import os
 import secrets
 from collections.abc import Mapping
 from typing import Any
+from urllib.parse import urlsplit
 
 from authlib.integrations.starlette_client import OAuth
 from email_validator import EmailNotValidError
@@ -40,6 +41,11 @@ if GOOGLE_ENABLED:
     # https://<site>/api/auth/google/callback on the cloud and
     # http://localhost:8000/auth/google/callback locally
     GOOGLE_REDIRECT_URI = os.environ["GOOGLE_REDIRECT_URI"]
+    if not GOOGLE_REDIRECT_URI.endswith("/auth/google/callback"):
+        raise RuntimeError(
+            "GOOGLE_REDIRECT_URI must end in /auth/google/callback, "
+            f"not {GOOGLE_REDIRECT_URI!r}"
+        )
     # Where the browser goes after the callback: the web app's address,
     # without a trailing slash (http://localhost:5173 locally)
     APP_URL = os.environ["APP_URL"].rstrip("/")
@@ -52,6 +58,22 @@ else:
     APP_URL = ""
     # Nothing is stored in the session without Google, so any key will do
     SESSION_SECRET_KEY = secrets.token_hex(32)
+
+
+def on_callback_address(netloc: str) -> bool:
+    """True when the request came to the address that Google sends back to.
+
+    A Cloud Run service answers on two addresses, but Google only sends the
+    browser back to the one in GOOGLE_REDIRECT_URI. The sign-in cookie is only
+    sent back to the address that set it, so a sign-in must start there too.
+    """
+    return netloc.lower() == urlsplit(GOOGLE_REDIRECT_URI).netloc.lower()
+
+
+def login_uri() -> str:
+    """The login route on the address of GOOGLE_REDIRECT_URI."""
+    return GOOGLE_REDIRECT_URI.removesuffix("/callback") + "/login"
+
 
 # The session cookie only lives for one sign-in
 SESSION_MAX_AGE_SECONDS = 10 * 60
