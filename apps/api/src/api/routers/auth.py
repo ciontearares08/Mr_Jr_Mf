@@ -602,6 +602,9 @@ def change_email(
 
     changed = data.email != user.email
     if changed:
+        # Each change sends an email, so it counts like a resend. Without
+        # this, one account could send any number of emails to strangers.
+        check(VERIFY_EMAILS_PER_USER.acquire(str(user.id)))
         user.email = data.email
         # The new address is not confirmed yet. Links sent to the old one
         # hold the old address, so they no longer work.

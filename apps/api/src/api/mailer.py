@@ -63,19 +63,21 @@ def send_email(to: str, subject: str, text: str) -> bool:
             logger.warning("Email not sent, SMTP_USERNAME is not set")
         return False
 
-    message = EmailMessage()
-    message["From"] = MAIL_FROM
-    message["To"] = to
-    message["Subject"] = subject
-    message.set_content(text)
     try:
+        # Inside the try: a bad header value, such as a newline pasted into
+        # MAIL_FROM, raises ValueError here
+        message = EmailMessage()
+        message["From"] = MAIL_FROM
+        message["To"] = to
+        message["Subject"] = subject
+        message.set_content(text)
         with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=SMTP_TIMEOUT_SECONDS) as smtp:
             # certifi's CA list, not the system one: the uv Python cannot find the
             # system list on some Linux setups (NixOS), and then every send fails
             smtp.starttls(context=ssl.create_default_context(cafile=certifi.where()))
             smtp.login(SMTP_USERNAME, SMTP_PASSWORD)
             smtp.send_message(message)
-    except (smtplib.SMTPException, OSError):
+    except Exception:
         logger.exception("Could not send the email %r", subject)
         return False
     return True

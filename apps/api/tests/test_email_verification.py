@@ -281,3 +281,64 @@ def test_google_keeps_the_password_of_a_confirmed_account(
 
     assert user.password_hash is not None
     assert client.get("/auth/me", headers=headers).status_code == 200
+
+
+def test_google_removes_an_earlier_google_link_of_an_unconfirmed_account(
+    client: TestClient, db: Session, outbox: list[dict[str, str]]
+) -> None:
+    # The attacker links their own Google account, so the account is
+    # confirmed, then changes the email to the victim's address
+    attacker_claims = google_claims(new_email())
+    attacker = user_for_google(attacker_claims, db)
+    attacker.password_hash = hash_password(PASSWORD)
+    db.commit()
+    login = client.post(
+        "/auth/token", data={"username": attacker.email, "password": PASSWORD}
+    )
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    victim = new_email()
+    changed = client.patch(
+        "/auth/email",
+        json={"email": victim, "current_password": PASSWORD},
+        headers=headers,
+    )
+    assert changed.status_code == 200, changed.text
+
+    # The victim signs in with Google and gets the account
+    user = user_for_google(google_claims(victim), db)
+    assert user.id == attacker.id
+
+    # The attacker's Google account no longer leads into it
+    again = user_for_google(attacker_claims, db)
+    assert again.id != user.id
+
+
+def test_changing_the_email_counts_against_the_email_limit(
+    client: TestClient, outbox: list[dict[str, str]]
+) -> None:
+    headers = register(client, new_email())
+
+    for _ in range(3):
+        changed = client.patch(
+            "/auth/email",
+            json={"email": new_email(), "current_password": PASSWORD},
+            headers=headers,
+        )
+        assert changed.status_code == 200, changed.text
+    blocked = client.patch(
+        "/auth/email",
+        json={"email": new_email(), "current_password": PASSWORD},
+        headers=headers,
+    )
+
+    assert blocked.status_code == 429
+    assert len(outbox) == 4  # registration and three changes
+
+
+def test_an_email_that_raises_is_logged_not_raised(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(mailer, "EMAIL_ENABLED", True)
+    monkeypatch.setattr(mailer, "MAIL_FROM", "Wheat App <a@example.com>\n")
+
+    assert mailer.send_email("someone@example.com", "Subject", "Text") is False

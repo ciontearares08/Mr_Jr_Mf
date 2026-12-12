@@ -120,8 +120,13 @@ def user_for_google(claims: Mapping[str, Any], db: Session) -> User:
         # whoever knows the password: remove the password and end every
         # session, then link. Linking without this would let the person who
         # registered keep reading everything the Google user adds.
+        # A real owner who never opened the link also loses the password this
+        # way. They still sign in with Google.
         user.password_hash = None
         db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
+        # Also the Google links: whoever made the account can link their own
+        # Google account first and change the email to this address after
+        db.execute(delete(OAuthAccount).where(OAuthAccount.user_id == user.id))
         user.email_verified_at = now
     # A confirmed password user proved they own the address, the same one that
     # Google checked, so linking gives nobody new access
