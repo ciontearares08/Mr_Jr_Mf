@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import {
   apiFetch,
@@ -14,15 +14,22 @@ type UserRead = components["schemas"]["UserRead"];
 export type CurrentUser =
   | { status: "checking" }
   | { status: "signed_out" }
-  // email is null until GET /auth/me answers
-  | { status: "signed_in"; email: string | null };
+  | {
+      status: "signed_in";
+      // Both are null until GET /auth/me answers
+      email: string | null;
+      emailVerified: boolean | null;
+      // Load GET /auth/me again, for example after the user confirmed the
+      // email address in another tab
+      reload: () => void;
+    };
 
 function tokenOf(state: AuthState): string | null {
   return state.status === "signed_in" ? state.accessToken : null;
 }
 
 /**
- * Who is logged in, for the navbar.
+ * Who is logged in, for the navbar and the confirm-email banner.
  *
  * After a reload the tab starts signed out, so this trades the refresh cookie
  * for a token once (services/auth.ts runs one refresh at a time, so RequireAuth
@@ -39,7 +46,10 @@ function tokenOf(state: AuthState): string | null {
 export function useCurrentUser(): CurrentUser {
   const [token, setToken] = useState(() => tokenOf(getAuthState()));
   const [checking, setChecking] = useState(token === null);
-  const [email, setEmail] = useState<string | null>(null);
+  const [me, setMe] = useState<UserRead | null>(null);
+  // Changing it loads GET /auth/me again with the same token
+  const [reloads, setReloads] = useState(0);
+  const reload = useCallback(() => setReloads((n) => n + 1), []);
 
   useEffect(
     () =>
@@ -47,7 +57,7 @@ export function useCurrentUser(): CurrentUser {
         setToken(tokenOf(state));
         if (state.status === "signed_out") {
           // So the next account never shows the old email for a moment
-          setEmail(null);
+          setMe(null);
         }
       }),
     [],
@@ -73,12 +83,12 @@ export function useCurrentUser(): CurrentUser {
   useEffect(() => {
     if (token === null) return;
     let cancelled = false;
-    // Keep the shown email until the answer comes, so a token refresh does
+    // Keep the shown user until the answer comes, so a token refresh does
     // not make the navbar flicker
     apiFetch("/auth/me")
       .then((response) => (response.ok ? response.json() : null))
       .then((user: UserRead | null) => {
-        if (!cancelled && user) setEmail(user.email);
+        if (!cancelled && user) setMe(user);
       })
       .catch(() => {
         // The navbar then shows "Account", or the last email it had
@@ -86,9 +96,23 @@ export function useCurrentUser(): CurrentUser {
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, reloads]);
+
+  // While the address is not confirmed, look again when the user comes back
+  // to this tab: they may have opened the link in the email in another tab
+  const unconfirmed = me !== null && !me.email_verified;
+  useEffect(() => {
+    if (!unconfirmed) return;
+    window.addEventListener("focus", reload);
+    return () => window.removeEventListener("focus", reload);
+  }, [unconfirmed, reload]);
 
   if (checking) return { status: "checking" };
   if (token === null) return { status: "signed_out" };
-  return { status: "signed_in", email };
+  return {
+    status: "signed_in",
+    email: me?.email ?? null,
+    emailVerified: me?.email_verified ?? null,
+    reload,
+  };
 }

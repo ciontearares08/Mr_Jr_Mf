@@ -23,8 +23,17 @@ class User(Base):
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+    # When the user opened the link in the confirmation email (S9-04), or
+    # signed in with Google, which has checked the address. None until then.
+    email_verified_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
 
     @property
     def has_password(self) -> bool:
         """False for a user who only signs in with Google."""
         return self.password_hash is not None
+
+    @property
+    def email_verified(self) -> bool:
+        return self.email_verified_at is not None
