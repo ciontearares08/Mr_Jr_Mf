@@ -19,7 +19,7 @@ by its name and owner. It only changes a password when the environment holds a
 new one, and it only queues a job when the field has no job with its current
 inputs. It never deletes anything.
 
-S5-33 adds the presenter role. Until then the presenter is a normal user.
+The presenter is the only demo user who can move the demo date (S5-33).
 """
 
 import datetime as dt
@@ -115,6 +115,7 @@ def demo_seed(db: Session) -> None:
         email: upsert_demo_user(db, email, password)
         for email, password in passwords.items()
     }
+    users[PRESENTER_EMAIL].is_presenter = True
     for seed_field in FIELDS:
         field = upsert_field(db, seed_field, users[seed_field.owner_email])
         upsert_member(db, field, users[seed_field.owner_email], FieldRole.owner)

@@ -38,6 +38,9 @@ class UserRead(BaseModel):
 
     id: UUID
     email: str
+    is_presenter: bool = Field(
+        description="Only a presenter can move the demo date (PUT /settings/demo-date)"
+    )
     created_at: datetime
 
 
