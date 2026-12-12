@@ -27,7 +27,7 @@ import os
 import sys
 
 from dotenv import load_dotenv
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from api.db.dev import REPO_ROOT_ENV
@@ -136,6 +136,10 @@ def upsert_demo_user(db: Session, email: str, password: str) -> User:
         user.password_hash = hash_password(password)
         # Like the change-password route: a new password ends every session
         db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
+    # The demo users have example.com addresses, which cannot get the
+    # confirmation email (S9-04), so they count as confirmed
+    if user.email_verified_at is None:
+        user.email_verified_at = func.now()
     db.flush()
     return user
 
