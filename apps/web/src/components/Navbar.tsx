@@ -1,4 +1,4 @@
-import { ChevronDownIcon, LogOutIcon } from "lucide-react";
+import { ChevronDownIcon, LogOutIcon, UserIcon } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -6,6 +6,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
@@ -51,8 +52,7 @@ export default function Navbar() {
             </Link>
           )}
           {user.status === "signed_in" && (
-            // We have no usernames yet, so the email stands in for one.
-            // More account items (settings, profile) can go in this menu.
+            // We have no usernames yet, so the email stands in for one
             <DropdownMenu>
               <DropdownMenuTrigger render={<Button variant="ghost" />}>
                 <span className="max-w-48 truncate">
@@ -61,6 +61,11 @@ export default function Navbar() {
                 <ChevronDownIcon />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={() => navigate("/account")}>
+                  <UserIcon />
+                  Account
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={handleLogout}>
                   <LogOutIcon />
                   Log out

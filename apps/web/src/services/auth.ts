@@ -64,7 +64,7 @@ function signedIn(token: Token): void {
   });
 }
 
-async function errorDetail(response: Response): Promise<string> {
+export async function errorDetail(response: Response): Promise<string> {
   try {
     const body = await response.json();
     if (typeof body.detail === "string") {
@@ -196,6 +196,29 @@ export async function logout(): Promise<void> {
   } finally {
     setState({ status: "signed_out" });
   }
+}
+
+/**
+ * End every session of this account (POST /auth/logout-all): every device and
+ * browser, this tab included, and the refresh cookie. Unlike logout(), the tab
+ * only signs out when that worked, and a failure throws AuthError, so the page
+ * can say that the other devices are still logged in.
+ */
+export async function logoutEverywhere(): Promise<void> {
+  const headers = new Headers();
+  if (state.status === "signed_in") {
+    headers.set("Authorization", `Bearer ${state.accessToken}`);
+  }
+  const response = await fetch(`${API_URL}/auth/logout-all`, {
+    method: "POST",
+    credentials: "include",
+    headers,
+  });
+  // A 401 means no session of this tab was left to end
+  if (!response.ok && response.status !== 401) {
+    throw new AuthError(await errorDetail(response));
+  }
+  setState({ status: "signed_out" });
 }
 
 async function currentToken(): Promise<string | null> {

@@ -13,6 +13,7 @@ import Signup from "./pages/Signup";
 import GoogleDone from "./pages/GoogleDone";
 import Help from "./pages/Help";
 import EmptyStart from "./pages/EmptyStart";
+import Account from "./pages/Account";
 import { Spinner } from "@/components/ui/spinner";
 import FieldMap from "./components/map/FieldMap";
 import RequireAuth from "./components/RequireAuth";
@@ -72,7 +73,8 @@ export default function App() {
           />
           <Route path="/help" element={<Help />} />
           <Route path="/fieldmap" element={<FieldMap />} />
-          {/* FIELD ROUTES: all need a login (S4-45) */}
+          {/* Pages that need a login: the field routes (S4-45) and the
+              account page */}
           <Route
             element={
               <RequireAuth>
@@ -80,6 +82,7 @@ export default function App() {
               </RequireAuth>
             }
           >
+            <Route path="/account" element={<Account />} />
             <Route path="/fields/join" element={<JoinField />} />
             <Route path="/fields/new" element={<NewField />} />
             <Route path="/fields/:id" element={<GetField />} />
