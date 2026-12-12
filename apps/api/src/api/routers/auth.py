@@ -44,6 +44,7 @@ from starlette.concurrency import run_in_threadpool
 from api import google_login
 from api.auth import email_verification
 from api.db.models.auth_session import AuthSession
+from api.db.models.oauth_account import OAuthAccount
 from api.db.models.user import User
 from api.db.session import get_db
 from api.rate_limit import RateLimiter, check
@@ -430,16 +431,53 @@ def register_user(
 ) -> UserRead:
     check(SIGNUPS_PER_IP.acquire(client_ip(request)))
 
-    user = User(
-        email=data.email,
-        password_hash=hash_password(data.password),
-    )
-    db.add(user)
+    user = abandoned_account(data.email, db)
+    if user is not None:
+        take_over_account(user, data.password, db)
+    else:
+        user = User(
+            email=data.email,
+            password_hash=hash_password(data.password),
+        )
+        db.add(user)
     commit_unique_email(db)
     db.refresh(user)
     queue_verification_email(user, background)
 
     return UserRead.model_validate(user)
+
+
+def abandoned_account(email: str, db: Session) -> User | None:
+    """The account with this email, if nobody confirmed it within the life of
+    the confirmation link (24 hours).
+
+    Whoever registered it could not open the link, so the address may not be
+    theirs. Without this, anyone could register someone else's address and
+    block that person from ever signing up with a password. The row is locked,
+    so two registrations at the same moment cannot both take it over.
+    """
+    cutoff = datetime.now(UTC) - email_verification.TOKEN_LIFETIME
+    return db.scalar(
+        select(User)
+        .where(
+            User.email == email,
+            User.email_verified_at.is_(None),
+            User.created_at < cutoff,
+        )
+        .with_for_update()
+    )
+
+
+def take_over_account(user: User, password: str, db: Session) -> None:
+    """Give an abandoned account to the person who registers its address now.
+
+    The account keeps its id and its fields, so a real owner who forgot to
+    confirm loses nothing. Whoever registered it before loses every way in:
+    the password, the sessions and any Google link. Does not commit.
+    """
+    user.password_hash = hash_password(password)
+    db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
+    db.execute(delete(OAuthAccount).where(OAuthAccount.user_id == user.id))
 
 
 def queue_verification_email(user: User, background: BackgroundTasks) -> None:

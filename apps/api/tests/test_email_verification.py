@@ -342,3 +342,66 @@ def test_an_email_that_raises_is_logged_not_raised(
     monkeypatch.setattr(mailer, "MAIL_FROM", "Wheat App <a@example.com>\n")
 
     assert mailer.send_email("someone@example.com", "Subject", "Text") is False
+
+
+# Registering an address whose account nobody confirmed
+
+
+def age_account(db: Session, email: str, days: int) -> User:
+    user = db.scalar(select(User).where(User.email == email))
+    user.created_at = datetime.now(UTC) - timedelta(days=days)
+    db.commit()
+    return user
+
+
+def test_registering_takes_over_an_abandoned_account(
+    client: TestClient, db: Session, outbox: list[dict[str, str]]
+) -> None:
+    email = new_email()
+    squatter_headers = register(client, email)
+    squatter = age_account(db, email, days=2)
+
+    new_password = "the real owner's password"
+    response = client.post(
+        "/auth/register", json={"email": email, "password": new_password}
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["id"] == str(squatter.id)
+    assert response.json()["email_verified"] is False
+    assert [mail["to"] for mail in outbox] == [email, email]
+    # The squatter is out: no session and no password
+    assert client.get("/auth/me", headers=squatter_headers).status_code == 401
+    old = client.post("/auth/token", data={"username": email, "password": PASSWORD})
+    assert old.status_code == 401
+    new = client.post("/auth/token", data={"username": email, "password": new_password})
+    assert new.status_code == 200
+
+
+def test_registering_does_not_take_over_a_new_unconfirmed_account(
+    client: TestClient, outbox: list[dict[str, str]]
+) -> None:
+    email = new_email()
+    register(client, email)
+
+    again = client.post(
+        "/auth/register", json={"email": email, "password": "another password!"}
+    )
+
+    assert again.status_code == 400
+    assert again.json()["detail"] == "Email already registered"
+
+
+def test_registering_does_not_take_over_a_confirmed_account(
+    client: TestClient, db: Session, outbox: list[dict[str, str]]
+) -> None:
+    email = new_email()
+    register(client, email)
+    open_link(client, link_in(outbox[0]))
+    age_account(db, email, days=30)
+
+    again = client.post(
+        "/auth/register", json={"email": email, "password": "another password!"}
+    )
+
+    assert again.status_code == 400
