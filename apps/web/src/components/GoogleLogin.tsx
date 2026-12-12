@@ -7,8 +7,10 @@ import { authProviders, GOOGLE_LOGIN_URL } from "@/services/auth";
 
 /**
  * "Continue with Google" and the line under it, for the login and sign-up
- * forms. Shows nothing until the API says Google sign-in is on, so there is
- * never a button that cannot work (no GOOGLE_CLIENT_ID on the API).
+ * forms. Shows nothing when the API says Google sign-in is off, so there is
+ * never a button that cannot work (no GOOGLE_CLIENT_ID on the API). While the
+ * API has not answered yet, it keeps the space free but invisible, so the
+ * form does not jump down when the button appears.
  *
  * A link, not a button with a fetch: the whole page goes to Google and comes
  * back through the API to /login/google (pages/GoogleDone.tsx).
@@ -20,7 +22,8 @@ export function GoogleLogin({
   label: string;
   separator: string;
 }) {
-  const [enabled, setEnabled] = useState(false);
+  // null until GET /auth/providers answers
+  const [enabled, setEnabled] = useState<boolean | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -32,14 +35,16 @@ export function GoogleLogin({
     };
   }, []);
 
-  if (!enabled) {
+  if (enabled === false) {
     return null;
   }
+  const waiting = enabled === null;
   return (
     <>
-      <Field>
+      <Field className={cn(waiting && "invisible")} aria-hidden={waiting}>
         <a
-          href={GOOGLE_LOGIN_URL}
+          href={waiting ? undefined : GOOGLE_LOGIN_URL}
+          tabIndex={waiting ? -1 : undefined}
           className={cn(buttonVariants({ variant: "outline" }), "w-full")}
         >
           <svg
@@ -55,7 +60,13 @@ export function GoogleLogin({
           {label}
         </a>
       </Field>
-      <FieldSeparator className="*:data-[slot=field-separator-content]:bg-card">
+      <FieldSeparator
+        className={cn(
+          "*:data-[slot=field-separator-content]:bg-card",
+          waiting && "invisible",
+        )}
+        aria-hidden={waiting}
+      >
         {separator}
       </FieldSeparator>
     </>

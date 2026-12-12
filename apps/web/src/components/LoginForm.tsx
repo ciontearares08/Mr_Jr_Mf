@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
   Link,
   useLocation,
@@ -36,12 +36,25 @@ export function LoginForm({
   const [password, setPassword] = useState("");
   // The API sends the browser to /login?error=google when Google sign-in
   // failed or was cancelled (apps/api/src/api/routers/auth.py)
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [error, setError] = useState<string | null>(() =>
     searchParams.get("error") === "google"
       ? "Google sign-in did not work or was cancelled. Try again, or log in with your email."
       : null,
   );
+  // The message is shown once: take ?error off the address, so a reload or a
+  // bookmark of this page does not show it again
+  useEffect(() => {
+    if (searchParams.has("error")) {
+      setSearchParams(
+        (params) => {
+          params.delete("error");
+          return params;
+        },
+        { replace: true, state: location.state },
+      );
+    }
+  }, [searchParams, setSearchParams, location.state]);
   const [loading, setLoading] = useState(false);
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
