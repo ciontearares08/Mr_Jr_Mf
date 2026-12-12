@@ -54,7 +54,9 @@ def send_email(to: str, subject: str, text: str) -> bool:
     """
     if not EMAIL_ENABLED:
         if LOG_EMAILS:
-            logger.info(
+            # A warning, because uvicorn only shows the app's warnings and
+            # errors, and the developer needs the link from the log
+            logger.warning(
                 "Email not sent (no SMTP_USERNAME) to %s: %s\n%s", to, subject, text
             )
         else:
