@@ -456,11 +456,12 @@ def queue_verification_email(user: User, background: BackgroundTasks) -> None:
 @router.get("/verify-email", include_in_schema=False)
 def verify_email(token: str, db: DbSession) -> RedirectResponse:
     """The link in the confirmation email. Confirms the address and sends the
-    browser to the login page, which can show the result
-    (?email_verified=ok, expired or invalid)."""
+    browser to the web app's /email-verified page, which shows the result
+    (?result=ok, expired or invalid). Not /login: that page sends a signed-in
+    user away, and most users open the link while they are signed in."""
     result = email_verification.confirm_email(token, db)
     response = RedirectResponse(
-        f"{email_verification.APP_URL}/login?email_verified={result}",
+        f"{email_verification.APP_URL}/email-verified?result={result}",
         status_code=status.HTTP_303_SEE_OTHER,
     )
     response.headers["Cache-Control"] = "no-store"

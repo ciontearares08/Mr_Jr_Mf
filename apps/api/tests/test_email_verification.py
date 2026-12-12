@@ -55,13 +55,13 @@ def link_in(email: dict[str, str]) -> str:
 
 
 def open_link(client: TestClient, link: str) -> str:
-    """Open the link like a browser and return the email_verified result."""
+    """Open the link like a browser and return the result the page shows."""
     parts = urlsplit(link)
     response = client.get(f"{parts.path}?{parts.query}", follow_redirects=False)
     assert response.status_code == 303, response.text
     location = response.headers["location"]
-    assert location.startswith(f"{email_verification.APP_URL}/login?")
-    return parse_qs(urlsplit(location).query)["email_verified"][0]
+    assert location.startswith(f"{email_verification.APP_URL}/email-verified?")
+    return parse_qs(urlsplit(location).query)["result"][0]
 
 
 def is_verified(client: TestClient, headers: dict[str, str]) -> bool:
