@@ -11,6 +11,7 @@ import Landing from "./pages/Landing";
 import Login from "./pages/Login";
 import Signup from "./pages/Signup";
 import GoogleDone from "./pages/GoogleDone";
+import EmailVerified from "./pages/EmailVerified";
 import Help from "./pages/Help";
 import EmptyStart from "./pages/EmptyStart";
 import { Spinner } from "@/components/ui/spinner";
@@ -47,6 +48,9 @@ export default function App() {
           {/* After Google sign-in (pages/GoogleDone.tsx). Not GuestOnly: the
               user is signed in by the time this page opens */}
           <Route path="/login/google" element={<GoogleDone />} />
+          {/* Where the link in the confirmation email ends (S9-04). Not
+              GuestOnly: most users open it while they are signed in */}
+          <Route path="/email-verified" element={<EmailVerified />} />
           <Route
             path="/signup"
             element={

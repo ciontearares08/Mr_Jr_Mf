@@ -237,3 +237,24 @@ export async function apiFetch(
   }
   return send(path, init, token);
 }
+
+export type ResendResult = "sent" | "already_confirmed" | "too_many" | "failed";
+
+/**
+ * Ask for a new confirmation email (POST /auth/verify-email/resend, S9-04).
+ * The API allows 3 per user per hour and answers 409 when the address is
+ * already confirmed, for example in another tab.
+ */
+export async function resendVerificationEmail(): Promise<ResendResult> {
+  try {
+    const response = await apiFetch("/auth/verify-email/resend", {
+      method: "POST",
+    });
+    if (response.ok) return "sent";
+    if (response.status === 409) return "already_confirmed";
+    if (response.status === 429) return "too_many";
+    return "failed";
+  } catch {
+    return "failed";
+  }
+}
