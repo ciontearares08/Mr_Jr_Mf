@@ -101,11 +101,32 @@ def test_login_sends_the_browser_to_google(
     assert "prompt=select_account" in response.headers["location"]
 
 
-def test_login_has_the_password_login_limit(
-    client: TestClient, google: FakeGoogle
-) -> None:
+def test_login_is_rate_limited(client: TestClient, google: FakeGoogle) -> None:
     for _ in range(30):
         client.get("/auth/google/login", follow_redirects=False)
+
+    response = client.get("/auth/google/login", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.headers["location"] == f"{APP_URL}/login?error=google"
+
+
+def test_google_clicks_do_not_use_up_the_password_login_limit(
+    client: TestClient, google: FakeGoogle
+) -> None:
+    for _ in range(31):
+        client.get("/auth/google/login", follow_redirects=False)
+
+    assert auth.LOGIN_ATTEMPTS_PER_IP.retry_after("testclient") is None
+
+
+def test_login_goes_back_to_the_login_page_when_google_is_unreachable(
+    client: TestClient, google: FakeGoogle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def unreachable(*args: object, **kwargs: object) -> None:
+        raise OSError("Google's discovery document could not be loaded")
+
+    monkeypatch.setattr(google, "authorize_redirect", unreachable)
 
     response = client.get("/auth/google/login", follow_redirects=False)
 

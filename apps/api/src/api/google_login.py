@@ -17,10 +17,11 @@ from typing import Any
 
 from authlib.integrations.starlette_client import OAuth
 from email_validator import EmailNotValidError
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from api.db.models.auth_session import AuthSession
 from api.db.models.oauth_account import OAuthAccount
 from api.db.models.user import User
 from api.schemas.user import normalize_email
@@ -83,8 +84,14 @@ def user_for_google(claims: Mapping[str, Any], db: Session) -> User:
 
     1. A Google account seen before: its user, found by Google's "sub".
     2. Otherwise a user with the same email (who signed up with a password):
-       the Google account is linked to them.
+       the Google account is linked to them, after they lose their password,
+       their sessions and any other Google link.
     3. Otherwise a new user without a password.
+
+    Registering does not prove that someone owns the address, so the user in
+    step 2 may be an account that someone else made in the Google user's name.
+    Linking it as it is would let that person keep reading everything the
+    Google user adds, with the password and the sessions they already have.
 
     Only an email that Google has verified is trusted. Otherwise anyone could
     make a Google account with someone else's email and take over their user.
@@ -107,6 +114,15 @@ def user_for_google(claims: Mapping[str, Any], db: Session) -> User:
     if user is None:
         user = User(email=email, password_hash=None)
         db.add(user)
+    else:
+        # Google has checked that this person owns the address, so the account
+        # becomes theirs alone. A real owner who had a password signs in with
+        # Google from now on.
+        user.password_hash = None
+        db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
+        # Whoever made the account could have linked their own Google account
+        # first and then changed the email to this address
+        db.execute(delete(OAuthAccount).where(OAuthAccount.user_id == user.id))
     db.add(OAuthAccount(user=user, provider=GOOGLE, subject=subject))
     try:
         db.commit()

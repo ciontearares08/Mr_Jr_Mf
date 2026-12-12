@@ -21,6 +21,7 @@ def fresh_rate_limits() -> None:
         auth.LOGIN_FAILURES_PER_EMAIL,
         auth.LOGIN_ATTEMPTS_PER_IP,
         auth.SIGNUPS_PER_IP,
+        auth.GOOGLE_LOGINS_PER_IP,
     ):
         limiter.reset()
 

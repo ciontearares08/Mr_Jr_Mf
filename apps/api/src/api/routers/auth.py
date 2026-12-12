@@ -74,6 +74,9 @@ SESSION_LIFETIME = timedelta(days=30)
 LOGIN_FAILURES_PER_EMAIL = RateLimiter(limit=10, window_seconds=15 * 60)
 LOGIN_ATTEMPTS_PER_IP = RateLimiter(limit=30, window_seconds=5 * 60)
 SIGNUPS_PER_IP = RateLimiter(limit=10, window_seconds=60 * 60)
+# Its own count, so many Google clicks from one office address cannot block
+# the password logins from there
+GOOGLE_LOGINS_PER_IP = RateLimiter(limit=30, window_seconds=5 * 60)
 
 REFRESH_COOKIE_NAME = "refresh_token"
 # The browser only sends the cookie to /auth/*, not with every API request.
@@ -591,17 +594,23 @@ def auth_providers() -> AuthProviders:
 async def google_login_start(request: Request) -> RedirectResponse:
     """Send the browser to Google's sign-in page."""
     require_google()
-    # The same limit as password logins. A redirect, not a 429, because the
-    # user clicked a link and would otherwise see raw JSON.
-    if LOGIN_ATTEMPTS_PER_IP.acquire(client_ip(request)) is not None:
+    # A redirect, not a 429, because the user clicked a link and would
+    # otherwise see raw JSON
+    if GOOGLE_LOGINS_PER_IP.acquire(client_ip(request)) is not None:
         return google_failed()
-    return await google_login.oauth.google.authorize_redirect(
-        request,
-        google_login.GOOGLE_REDIRECT_URI,
-        # Always show Google's account chooser, so a shared computer does not
-        # silently sign in as the last Google account used in this browser
-        prompt="select_account",
-    )
+    try:
+        return await google_login.oauth.google.authorize_redirect(
+            request,
+            google_login.GOOGLE_REDIRECT_URI,
+            # Always show Google's account chooser, so a shared computer does
+            # not silently sign in as the last Google account used here
+            prompt="select_account",
+        )
+    except Exception:
+        # Google's discovery document could not be loaded (Google or the
+        # network is down): the login page, not a raw 500
+        logger.warning("Could not start the Google sign-in", exc_info=True)
+        return google_failed()
 
 
 @router.get("/google/callback", include_in_schema=False)

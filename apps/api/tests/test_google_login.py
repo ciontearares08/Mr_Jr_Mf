@@ -6,10 +6,11 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from api.db.models.auth_session import AuthSession
 from api.db.models.oauth_account import OAuthAccount
 from api.db.models.user import User
 from api.google_login import GoogleLoginError, user_for_google
-from api.routers.auth import hash_password
+from api.routers.auth import hash_password, start_session
 
 
 def google_claims(**changes: object) -> dict[str, object]:
@@ -51,6 +52,14 @@ def test_the_same_google_account_finds_the_same_user(db: Session) -> None:
     assert links_of(first, db) == 1
 
 
+def sessions_of(user: User, db: Session) -> int:
+    return db.scalar(
+        select(func.count())
+        .select_from(AuthSession)
+        .where(AuthSession.user_id == user.id)
+    )
+
+
 def test_a_password_user_with_the_same_email_gets_linked(db: Session) -> None:
     email = f"{uuid.uuid4().hex[:12]}@example.com"
     password_user = User(email=email, password_hash=hash_password("a long password"))
@@ -59,10 +68,35 @@ def test_a_password_user_with_the_same_email_gets_linked(db: Session) -> None:
 
     user = user_for_google(google_claims(email=email), db)
 
+    # Same account, so the fields stay
     assert user.id == password_user.id
-    # The password still works next to Google
-    assert user.password_hash is not None
     assert links_of(user, db) == 1
+
+
+def test_linking_takes_the_account_from_whoever_registered_the_email(
+    db: Session,
+) -> None:
+    # Someone registers the victim's address with their own password, signs
+    # in, and links their own Google account before changing the email
+    email = f"{uuid.uuid4().hex[:12]}@example.com"
+    registered = User(email=email, password_hash=hash_password("attacker password"))
+    db.add(registered)
+    db.commit()
+    start_session(registered.id, db)
+    db.add(OAuthAccount(user=registered, provider="google", subject="attacker-sub"))
+    db.commit()
+
+    # The owner of the address signs in with Google
+    user = user_for_google(google_claims(email=email, sub="owner-sub"), db)
+
+    assert user.id == registered.id
+    # The password, the sessions and the other Google link no longer get in
+    assert user.password_hash is None
+    assert sessions_of(user, db) == 0
+    subjects = db.scalars(
+        select(OAuthAccount.subject).where(OAuthAccount.user_id == user.id)
+    ).all()
+    assert subjects == ["owner-sub"]
 
 
 def test_the_email_case_does_not_matter(db: Session) -> None:
