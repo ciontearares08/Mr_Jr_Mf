@@ -39,6 +39,15 @@ class UserRead(BaseModel):
     id: UUID
     email: str
     created_at: datetime
+    # False for a user who only signs in with Google, so the web app can hide
+    # the forms that ask for the current password
+    has_password: bool
+
+
+class AuthProviders(BaseModel):
+    """The other ways to sign in that are on (GET /auth/providers)."""
+
+    google: bool
 
 
 class Token(BaseModel):

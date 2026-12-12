@@ -18,7 +18,13 @@ class User(Base):
         unique=True,
         nullable=False,
     )
-    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    # None for users singing in with OAuth (see OAuthAccount)
+    password_hash: Mapped[str | None] = mapped_column(String(255))
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+    @property
+    def has_password(self) -> bool:
+        """False for a user who only signs in with Google."""
+        return self.password_hash is not None

@@ -12,6 +12,7 @@ Every signed-in device has one AuthSession row. The device holds two tokens:
 """
 
 import hashlib
+import logging
 import os
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -29,6 +30,7 @@ from fastapi import (
     Response,
     status,
 )
+from fastapi.responses import RedirectResponse
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from jwt.exceptions import InvalidTokenError
 from psycopg.errors import UniqueViolation
@@ -36,12 +38,15 @@ from pwdlib import PasswordHash
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
+from api import google_login
 from api.db.models.auth_session import AuthSession
 from api.db.models.user import User
 from api.db.session import get_db
 from api.rate_limit import RateLimiter, check
 from api.schemas.user import (
+    AuthProviders,
     EmailChange,
     PasswordChange,
     Token,
@@ -52,6 +57,7 @@ from api.schemas.user import (
 
 # ROUTER SETUP
 router = APIRouter(prefix="/auth", tags=["auth"])
+logger = logging.getLogger(__name__)
 
 # AUTH DEFAULTS
 JWT_SECRET_KEY = os.environ["JWT_SECRET_KEY"]
@@ -68,6 +74,9 @@ SESSION_LIFETIME = timedelta(days=30)
 LOGIN_FAILURES_PER_EMAIL = RateLimiter(limit=10, window_seconds=15 * 60)
 LOGIN_ATTEMPTS_PER_IP = RateLimiter(limit=30, window_seconds=5 * 60)
 SIGNUPS_PER_IP = RateLimiter(limit=10, window_seconds=60 * 60)
+# Its own count, so many Google clicks from one office address cannot block
+# the password logins from there
+GOOGLE_LOGINS_PER_IP = RateLimiter(limit=30, window_seconds=5 * 60)
 
 REFRESH_COOKIE_NAME = "refresh_token"
 # The browser only sends the cookie to /auth/*, not with every API request.
@@ -99,7 +108,12 @@ def hash_password(password: str) -> str:
     return password_hasher.hash(password)
 
 
-def verify_password(password: str, stored_hash: str) -> bool:
+def verify_password(password: str, stored_hash: str | None) -> bool:
+    """False for a user without a password (Google only), after the same work."""
+    if stored_hash is None:
+        # Hash anyway, so the response time does not show the user has no password
+        password_hasher.verify(password, DUMMY_HASH)
+        return False
     return password_hasher.verify(password, stored_hash)
 
 
@@ -303,6 +317,12 @@ def get_current_user(
 
 
 def check_current_password(user: User, password: str) -> None:
+    if user.password_hash is None:
+        # A Google-only user has no current password to confirm the change with
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This account signs in with Google and has no password",
+        )
     if not verify_password(password, user.password_hash):
         # 400, not 401: a 401 would make the frontend think it was signed out
         raise HTTPException(
@@ -546,3 +566,98 @@ def change_password(
         )
     )
     db.commit()
+
+
+# SIGN IN WITH GOOGLE (see api/google_login.py)
+
+
+def require_google() -> None:
+    if not google_login.GOOGLE_ENABLED:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+
+
+def google_failed() -> RedirectResponse:
+    """Back to the login page, which shows that Google sign-in did not work."""
+    return RedirectResponse(
+        f"{google_login.APP_URL}/login?error=google",
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
+
+
+@router.get("/providers", response_model=AuthProviders)
+def auth_providers() -> AuthProviders:
+    """Which other ways to sign in are on, so the web app only shows those."""
+    return AuthProviders(google=google_login.GOOGLE_ENABLED)
+
+
+@router.get("/google/login", include_in_schema=False)
+async def google_login_start(request: Request) -> RedirectResponse:
+    """Send the browser to Google's sign-in page."""
+    require_google()
+    # A redirect, not a 429, because the user clicked a link and would
+    # otherwise see raw JSON
+    if GOOGLE_LOGINS_PER_IP.acquire(client_ip(request)) is not None:
+        return google_failed()
+    try:
+        return await google_login.oauth.google.authorize_redirect(
+            request,
+            google_login.GOOGLE_REDIRECT_URI,
+            # Always show Google's account chooser, so a shared computer does
+            # not silently sign in as the last Google account used here
+            prompt="select_account",
+        )
+    except Exception:
+        # Google's discovery document could not be loaded (Google or the
+        # network is down): the login page, not a raw 500
+        logger.warning("Could not start the Google sign-in", exc_info=True)
+        return google_failed()
+
+
+@router.get("/google/callback", include_in_schema=False)
+async def google_login_callback(
+    request: Request,
+    db: DbSession,
+    refresh_token: Annotated[str | None, Cookie(alias=REFRESH_COOKIE_NAME)] = None,
+) -> RedirectResponse:
+    """Google sends the browser back here after the user signed in or cancelled.
+
+    Authlib checks the state value, swaps the code for tokens and checks the
+    ID token (signature, issuer, audience, expiry, nonce). Then the user is
+    signed in exactly as after a password login: a new session, and the
+    refresh cookie. The web app picks the session up from the cookie, so no
+    token ever goes in a URL.
+    """
+    require_google()
+    try:
+        token = await google_login.oauth.google.authorize_access_token(request)
+        claims = token.get("userinfo") or {}
+        user = await run_in_threadpool(google_login.user_for_google, claims, db)
+    except Exception:
+        # Cancelled at Google, an old or forged callback, a token that fails a
+        # check, or Google unreachable: in every case nobody is signed in.
+        # The reason only goes to the log, never to the browser.
+        logger.warning("Google sign-in failed", exc_info=True)
+        return google_failed()
+    # The database work runs in a thread, like in the other (sync) routes
+    return await run_in_threadpool(sign_in_after_google, user, refresh_token, db)
+
+
+def sign_in_after_google(
+    user: User, refresh_token: str | None, db: Session
+) -> RedirectResponse:
+    """Start a session as /auth/token does, and send the browser to the app."""
+    # The new cookie replaces the old one, so end the session of the old cookie
+    old_session = session_for_refresh_cookie(refresh_token, db)
+    if old_session is not None:
+        db.delete(old_session)
+    auth_session, cookie_value = start_session(user.id, db)
+
+    # A page of the web app that picks the session up from the cookie and then
+    # goes where a password login goes (the newest field, or /start)
+    response = RedirectResponse(
+        f"{google_login.APP_URL}/login/google",
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    set_refresh_cookie(response, cookie_value, auth_session.expires_at)
+    return response
