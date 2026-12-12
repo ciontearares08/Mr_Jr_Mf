@@ -23,37 +23,49 @@ const RESULT_TEXT: Record<ResendResult, string> = {
 export default function VerifyEmailBanner() {
   const user = useCurrentUser();
   const location = useLocation();
-  const [sending, setSending] = useState(false);
-  const [result, setResult] = useState<ResendResult | null>(null);
 
-  // The /email-verified page shows the result of the link itself
+  // After a link that worked, /email-verified says so itself. After an
+  // expired or broken link, that page points to this note, so it stays.
+  const linkWorked =
+    location.pathname === "/email-verified" &&
+    new URLSearchParams(location.search).get("result") === "ok";
   if (
     user.status !== "signed_in" ||
     user.emailVerified !== false ||
-    location.pathname === "/email-verified"
+    user.email === null ||
+    linkWorked
   ) {
     return null;
   }
+  // A new key for each address, so the result of a resend never carries over
+  // to another account or to a new address in the same tab
+  return <Banner key={user.email} email={user.email} reload={user.reload} />;
+}
+
+function Banner({ email, reload }: { email: string; reload: () => void }) {
+  const [sending, setSending] = useState(false);
+  const [result, setResult] = useState<ResendResult | null>(null);
 
   async function handleResend() {
-    if (user.status !== "signed_in") return;
     setSending(true);
     const outcome = await resendVerificationEmail();
     setResult(outcome);
     setSending(false);
     // Confirmed in another tab: load the user again, which hides the banner
-    if (outcome === "already_confirmed") user.reload();
+    if (outcome === "already_confirmed") reload();
   }
 
   return (
-    <Alert className="mb-6">
+    // role="status", not the Alert's "alert": the note shows on every page,
+    // and a screen reader would announce an alert again on each one
+    <Alert className="mb-6" role="status">
       <MailWarningIcon />
       <AlertTitle>Confirm your email address</AlertTitle>
       <AlertDescription>
         <p>
-          We sent a link to <strong>{user.email}</strong>. Open it to confirm
-          that the address is yours. You need a confirmed address to join a
-          field that someone shares with you.
+          We sent a link to <strong>{email}</strong>. Open it to confirm that
+          the address is yours. You need a confirmed address to join a field
+          that someone shares with you.
         </p>
         <div className="flex flex-wrap items-center gap-3">
           <Button
@@ -64,7 +76,7 @@ export default function VerifyEmailBanner() {
           >
             {sending ? "Sending..." : "Send the link again"}
           </Button>
-          {result && <span role="status">{RESULT_TEXT[result]}</span>}
+          {result && <span>{RESULT_TEXT[result]}</span>}
         </div>
       </AlertDescription>
     </Alert>

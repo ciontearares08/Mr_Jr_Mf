@@ -15,18 +15,18 @@ type Result = "ok" | "expired" | "invalid";
 
 const TEXT: Record<Result, { title: string; description: string }> = {
   ok: {
-    title: "Your email address is confirmed",
+    title: "The email address is confirmed",
     description: "You can now join fields that other people share with you.",
   },
   expired: {
     title: "This link has expired",
     description:
-      "A confirmation link works for 24 hours. Send a new link from the note at the top of the page. Log in first if you are not logged in.",
+      "A confirmation link works for 24 hours. Send a new link with the button in the note at the top of this page. If you see no note, log in first.",
   },
   invalid: {
     title: "This link does not work",
     description:
-      "The link is broken, or your email address changed after we sent it. Send a new link from the note at the top of the page. Log in first if you are not logged in.",
+      "The link is broken, or the email address changed after we sent it. Send a new link with the button in the note at the top of this page. If you see no note, log in first.",
   },
 };
 
