@@ -468,8 +468,9 @@ def abandoned_account(email: str, db: Session) -> User | None:
 def take_over_account(user: User, password: str, db: Session) -> None:
     """Give an abandoned account to the person who registers its address now.
 
-    The account keeps its id and its fields, so a real owner who forgot to
-    confirm loses nothing. Whoever registered it before loses every way in:
+    An unconfirmed account cannot create a field (VerifiedUser on the route),
+    so it has no fields to hand over. Whoever registered it before loses every
+    way in:
     the password, the sessions and any Google link. Does not commit.
     """
     user.password_hash = hash_password(password)
