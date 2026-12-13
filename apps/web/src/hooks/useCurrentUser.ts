@@ -32,8 +32,7 @@ function tokenOf(state: AuthState): string | null {
  * The email is loaded again for every new access token, not only when the tab
  * signs in. The account can change without a sign-out in between: a login on
  * another tab replaces the shared refresh cookie, and this tab's next refresh
- * then signs in as that account. The email can also change (PATCH
- * /auth/email). A refresh comes about every 15 minutes, so this is one small
+ * then signs in as that account. A refresh comes about every 15 minutes, so this is one small
  * request per tab in that time.
  */
 export function useCurrentUser(): CurrentUser {
