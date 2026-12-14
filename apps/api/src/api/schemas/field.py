@@ -2,7 +2,7 @@ import datetime
 import uuid
 from typing import Self
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from shapely.validation import explain_validity
 
 from api.db.models.field_member import FieldRole
@@ -20,6 +20,34 @@ class SowingWindow(BaseModel):
     def must_start_before_it_ends(self) -> Self:
         if self.start > self.end:
             raise ValueError("The sowing window must start before it ends")
+        return self
+
+
+class FieldUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(
+        default=None, min_length=1, max_length=50, description="The name of the field"
+    )
+    sowing_date: datetime.date | None = Field(
+        default=None, description="The day the farmer sows. Leave out with a window"
+    )
+    sowing_window: SowingWindow | None = Field(
+        default=None, description="Let APSIM pick the day. Leave out with a date"
+    )
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def name_is_not_null(cls, value: object) -> object:
+        # Leave the name out to keep it. A field always has a name.
+        if value is None:
+            raise ValueError("The name cannot be null")
+        return value
+
+    @model_validator(mode="after")
+    def cannot_have_both_sowing_date_and_window(self) -> Self:
+        if self.sowing_date is not None and self.sowing_window is not None:
+            raise ValueError("Give a sowing date or a sowing window, not both")
         return self
 
 

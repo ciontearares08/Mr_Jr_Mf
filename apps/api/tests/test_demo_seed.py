@@ -137,6 +137,18 @@ def test_a_failed_job_is_queued_again(db: Session) -> None:
     )
 
 
+def test_only_the_presenter_is_a_presenter(db: Session) -> None:
+    demo_seed(db)
+
+    presenters = {
+        user.email: user.is_presenter
+        for user in db.scalars(
+            select(User).where(User.email.in_([PRESENTER_EMAIL, FARMER_EMAIL]))
+        )
+    }
+    assert presenters == {PRESENTER_EMAIL: True, FARMER_EMAIL: False}
+
+
 def test_the_users_can_log_in(db: Session) -> None:
     demo_seed(db)
 

@@ -1,10 +1,14 @@
 import uuid
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
+from api import mailer
+from api.db.models.user import User
 from api.db.session import engine, get_db
 from api.main import app
 from api.routers import auth
@@ -21,8 +25,19 @@ def fresh_rate_limits() -> None:
         auth.LOGIN_FAILURES_PER_EMAIL,
         auth.LOGIN_ATTEMPTS_PER_IP,
         auth.SIGNUPS_PER_IP,
+        auth.GOOGLE_LOGINS_PER_IP,
+        auth.VERIFY_EMAILS_PER_USER,
     ):
         limiter.reset()
+
+
+@pytest.fixture(autouse=True)
+def no_real_email(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests never send email, even when the developer's .env has the SMTP
+    settings (main.py loads .env). Tests that check the emails use the outbox
+    fixture in test_email_verification.py."""
+    monkeypatch.setattr(mailer, "EMAIL_ENABLED", False)
+    monkeypatch.setattr(mailer, "LOG_EMAILS", False)
 
 
 @pytest.fixture
@@ -68,17 +83,31 @@ SignUp = Callable[..., tuple[str, dict[str, str]]]
 
 
 @pytest.fixture
-def sign_up(client: TestClient) -> SignUp:
-    """Register a new user, log in, and return (email, auth_headers)."""
+def sign_up(client: TestClient, db: Session) -> SignUp:
+    """Register a new user, log in, and return (email, auth_headers).
+
+    The user is confirmed, as if they opened the link in the email, because
+    most routes need that (creating a field). confirmed=False leaves them
+    unconfirmed.
+    """
 
     def sign_up_user(
-        email: str | None = None, password: str = "correct horse battery staple"
+        email: str | None = None,
+        password: str = "correct horse battery staple",
+        confirmed: bool = True,
     ) -> tuple[str, dict[str, str]]:
         email = email or f"{uuid.uuid4().hex}@example.com"
         register = client.post(
             "/auth/register", json={"email": email, "password": password}
         )
         assert register.status_code == 201, register.text
+        if confirmed:
+            db.execute(
+                update(User)
+                .where(User.id == uuid.UUID(register.json()["id"]))
+                .values(email_verified_at=datetime.now(UTC))
+            )
+            db.commit()
         token = client.post(
             "/auth/token", data={"username": email, "password": password}
         )

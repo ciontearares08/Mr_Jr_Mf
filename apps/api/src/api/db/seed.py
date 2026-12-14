@@ -22,7 +22,7 @@ from dataclasses import dataclass
 
 from geoalchemy2.shape import from_shape
 from shapely.geometry import Polygon
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from api.db.dev import NotDevelopment, require_development
@@ -122,6 +122,9 @@ def upsert_user(db: Session, seed_user: SeedUser) -> User:
         user = User(email=email)
         db.add(user)
     user.password_hash = hash_password(seed_user.password)
+    # example.com cannot get the confirmation email, so seed users count as confirmed
+    if user.email_verified_at is None:
+        user.email_verified_at = func.now()
     db.flush()
     return user
 
