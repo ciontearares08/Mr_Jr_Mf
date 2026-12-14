@@ -1,0 +1,442 @@
+"""API tests for GET /fields/{id}/satellite. They need the Postgres database.
+
+The download is replaced by a fake that returns band means, so no request
+leaves the test.
+"""
+
+import datetime as dt
+from collections.abc import Callable
+
+import pytest
+from conftest import SignUp
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select, update
+from sqlalchemy.orm import Session
+
+from api.db.models.app_setting import AppSetting
+from api.db.models.field import Field
+from api.db.models.satellite_observation import SatelliteObservation
+from api.satellite import sentinel, store
+from api.satellite.sentinel import BandMeans, SentinelError
+
+DEMO_DATE = dt.date(2026, 6, 1)
+SOWING_DATE = dt.date(2025, 10, 1)
+NEW_FIELD = {
+    "name": "Satellite field",
+    "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+            [
+                [10.38, 55.40],
+                [10.40, 55.40],
+                [10.40, 55.41],
+                [10.38, 55.41],
+                [10.38, 55.40],
+            ]
+        ],
+    },
+    "sowing_date": SOWING_DATE.isoformat(),
+}
+
+
+def clear(day: dt.date) -> BandMeans:
+    return BandMeans(day, 1.0, b04=0.05, b05=0.10, b08=0.40, b8a=0.40, b11=0.20)
+
+
+def cloudy(day: dt.date) -> BandMeans:
+    return BandMeans(day, 0.2, b04=0.30, b05=0.30, b08=0.35, b8a=0.35, b11=0.30)
+
+
+class FakeDownload:
+    """Stands in for sentinel.fetch_band_means and records what it was asked.
+
+    fail_from: every range that starts on or after this day fails.
+    """
+
+    def __init__(self, days: list[BandMeans]) -> None:
+        self.days = days
+        self.calls: list[tuple[dt.date, dt.date]] = []
+        self.fail_from: dt.date | None = None
+        # Runs during the first download, as another request or the seed would
+        self.meanwhile: Callable[[], None] | None = None
+
+    def __call__(self, polygon, start, end, client=None) -> list[BandMeans]:
+        self.calls.append((start, end))
+        if self.meanwhile is not None:
+            self.meanwhile()
+            self.meanwhile = None
+        if self.fail_from is not None and start >= self.fail_from:
+            raise SentinelError("Statistical API answered 429")
+        return [d for d in self.days if start <= d.date <= end]
+
+    def asked(self) -> tuple[dt.date, dt.date]:
+        """The first and last day asked for. The ranges follow each other."""
+        for (_, end), (start, _) in zip(self.calls, self.calls[1:], strict=False):
+            assert start == end + dt.timedelta(days=1)
+        return self.calls[0][0], self.calls[-1][1]
+
+
+@pytest.fixture(autouse=True)
+def no_dmi(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("api.routers.fields.wind_station_or_none", lambda _: None)
+
+
+@pytest.fixture(autouse=True)
+def demo_date(db: Session) -> None:
+    db.get(AppSetting, 1).demo_date = DEMO_DATE
+    db.flush()
+
+
+@pytest.fixture
+def download(monkeypatch: pytest.MonkeyPatch) -> FakeDownload:
+    fake = FakeDownload(
+        [
+            clear(dt.date(2026, 3, 10)),
+            cloudy(dt.date(2026, 3, 12)),
+            clear(dt.date(2026, 4, 20)),
+            clear(dt.date(2026, 6, 15)),  # after the demo date
+        ]
+    )
+    monkeypatch.setattr(sentinel, "ENABLED", True)
+    monkeypatch.setattr(sentinel, "fetch_band_means", fake)
+    # No wait after a failure, unless a test sets one
+    monkeypatch.setattr(store, "RETRY_AFTER_FAILURE_SECONDS", 0)
+    monkeypatch.setattr(store, "_retry_at", {})
+    monkeypatch.setattr(store, "_downloading", set())
+    return fake
+
+
+def checked(db: Session, field_id: int) -> tuple[dt.date | None, dt.date | None]:
+    field = db.get(Field, field_id)
+    db.refresh(field)
+    return field.satellite_checked_from, field.satellite_checked_until
+
+
+@pytest.fixture
+def owner(sign_up: SignUp) -> dict[str, str]:
+    _, headers = sign_up()
+    return headers
+
+
+@pytest.fixture
+def field_id(client: TestClient, owner: dict[str, str]) -> int:
+    response = client.post("/fields", json=NEW_FIELD, headers=owner)
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+def satellite(client: TestClient, field_id: int, headers: dict[str, str]) -> dict:
+    response = client.get(f"/fields/{field_id}/satellite", headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_returns_the_clear_dates_up_to_the_demo_date(
+    client: TestClient, field_id: int, owner: dict[str, str], download: FakeDownload
+) -> None:
+    body = satellite(client, field_id, owner)
+
+    assert download.asked() == (SOWING_DATE, DEMO_DATE)
+    assert body["check"] is None
+    assert [o["date"] for o in body["observations"]] == ["2026-03-10", "2026-04-20"]
+    first = body["observations"][0]
+    assert first["ndvi"] == pytest.approx(0.35 / 0.45)
+    assert first["ndre"] == pytest.approx(0.6)
+    assert first["reci"] == pytest.approx(3.0)
+    assert first["ndwi"] == pytest.approx(0.2 / 0.6)
+
+
+def test_a_cloudy_date_is_stored_but_not_shown(
+    client: TestClient,
+    db: Session,
+    field_id: int,
+    owner: dict[str, str],
+    download: FakeDownload,
+) -> None:
+    body = satellite(client, field_id, owner)
+
+    row = db.get(SatelliteObservation, (field_id, dt.date(2026, 3, 12)))
+    assert row is not None
+    assert row.clear_fraction == 0.2
+    assert row.b08 == 0.35
+    # The route decides from clear_fraction, so the indices are stored
+    assert row.ndvi is not None
+    assert "2026-03-12" not in [o["date"] for o in body["observations"]]
+    assert checked(db, field_id) == (SOWING_DATE, DEMO_DATE)
+
+
+def test_a_day_is_never_asked_for_twice(
+    client: TestClient,
+    db: Session,
+    field_id: int,
+    owner: dict[str, str],
+    download: FakeDownload,
+) -> None:
+    satellite(client, field_id, owner)
+    first_calls = len(download.calls)
+    satellite(client, field_id, owner)
+    assert len(download.calls) == first_calls
+
+    # The demo date moves on: only the new days are asked for
+    db.get(AppSetting, 1).demo_date = dt.date(2026, 6, 20)
+    db.flush()
+    body = satellite(client, field_id, owner)
+
+    assert download.calls[first_calls:] == [(dt.date(2026, 6, 2), dt.date(2026, 6, 20))]
+    assert body["observations"][-1]["date"] == "2026-06-15"
+
+
+def test_moving_the_demo_date_back_hides_later_dates(
+    client: TestClient,
+    db: Session,
+    field_id: int,
+    owner: dict[str, str],
+    download: FakeDownload,
+) -> None:
+    satellite(client, field_id, owner)
+    first_calls = len(download.calls)
+    db.get(AppSetting, 1).demo_date = dt.date(2026, 4, 1)
+    db.flush()
+
+    body = satellite(client, field_id, owner)
+
+    assert len(download.calls) == first_calls
+    assert [o["date"] for o in body["observations"]] == ["2026-03-10"]
+
+
+def test_a_failed_download_shows_the_stored_dates_and_tries_again(
+    client: TestClient,
+    db: Session,
+    field_id: int,
+    owner: dict[str, str],
+    download: FakeDownload,
+) -> None:
+    download.fail_from = SOWING_DATE
+
+    body = satellite(client, field_id, owner)
+
+    assert body["observations"] == []
+    assert checked(db, field_id) == (None, None)
+    download.fail_from = None
+    assert len(satellite(client, field_id, owner)["observations"]) == 2
+    assert download.calls[-1][1] == DEMO_DATE
+
+
+def test_the_ranges_before_a_failed_one_are_kept(
+    client: TestClient,
+    db: Session,
+    field_id: int,
+    owner: dict[str, str],
+    download: FakeDownload,
+) -> None:
+    # The ranges before March work, the one from March fails
+    download.fail_from = dt.date(2026, 3, 1)
+
+    body = satellite(client, field_id, owner)
+
+    stored_until = download.calls[-2][1]  # the end of the last range that worked
+    assert checked(db, field_id) == (SOWING_DATE, stored_until)
+    assert [o["date"] for o in body["observations"]] == ["2026-03-10"]
+    # The next call starts after the stored ranges, not at the sowing again
+    calls_before = len(download.calls)
+    download.fail_from = None
+    body = satellite(client, field_id, owner)
+    assert download.calls[calls_before][0] == stored_until + dt.timedelta(days=1)
+    assert len(body["observations"]) == 2
+
+
+def test_without_credentials_nothing_is_downloaded(
+    client: TestClient,
+    field_id: int,
+    owner: dict[str, str],
+    download: FakeDownload,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sentinel, "ENABLED", False)
+
+    assert satellite(client, field_id, owner)["observations"] == []
+    assert download.calls == []
+
+
+def test_days_too_recent_for_the_archive_are_not_asked_for(
+    db: Session, field_id: int, download: FakeDownload
+) -> None:
+    field = db.get(Field, field_id)
+
+    store.update_observations(db, field, DEMO_DATE, today=dt.date(2026, 5, 20))
+
+    assert download.asked() == (SOWING_DATE, dt.date(2026, 5, 18))
+    assert checked(db, field_id) == (SOWING_DATE, dt.date(2026, 5, 18))
+
+
+def test_a_failed_download_waits_before_the_next_try(
+    client: TestClient,
+    field_id: int,
+    owner: dict[str, str],
+    download: FakeDownload,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(store, "RETRY_AFTER_FAILURE_SECONDS", 600)
+    download.fail_from = SOWING_DATE
+    satellite(client, field_id, owner)
+
+    download.fail_from = None
+    body = satellite(client, field_id, owner)
+
+    assert len(download.calls) == 1
+    assert body["observations"] == []
+
+
+def test_a_field_that_downloads_is_not_downloaded_again_at_the_same_time(
+    client: TestClient,
+    field_id: int,
+    owner: dict[str, str],
+    download: FakeDownload,
+) -> None:
+    # Another request of this process is downloading the field
+    store._downloading.add(field_id)
+
+    body = satellite(client, field_id, owner)
+
+    assert download.calls == []
+    assert body["observations"] == []
+
+
+def test_an_earlier_sowing_date_asks_only_for_the_new_days(
+    client: TestClient,
+    db: Session,
+    field_id: int,
+    owner: dict[str, str],
+    download: FakeDownload,
+) -> None:
+    satellite(client, field_id, owner)
+    first_calls = len(download.calls)
+
+    response = client.patch(
+        f"/fields/{field_id}", json={"sowing_date": "2025-09-01"}, headers=owner
+    )
+    assert response.status_code == 200, response.text
+    satellite(client, field_id, owner)
+
+    assert download.calls[first_calls:] == [(dt.date(2025, 9, 1), dt.date(2025, 9, 30))]
+    assert checked(db, field_id) == (dt.date(2025, 9, 1), DEMO_DATE)
+
+
+def test_a_later_sowing_date_hides_the_dates_before_it(
+    client: TestClient, field_id: int, owner: dict[str, str], download: FakeDownload
+) -> None:
+    satellite(client, field_id, owner)
+    first_calls = len(download.calls)
+
+    response = client.patch(
+        f"/fields/{field_id}", json={"sowing_date": "2026-04-01"}, headers=owner
+    )
+    assert response.status_code == 200, response.text
+    body = satellite(client, field_id, owner)
+
+    assert len(download.calls) == first_calls
+    assert [o["date"] for o in body["observations"]] == ["2026-04-20"]
+
+
+def test_a_new_season_starts_a_new_checked_range(
+    client: TestClient,
+    db: Session,
+    field_id: int,
+    owner: dict[str, str],
+    download: FakeDownload,
+) -> None:
+    satellite(client, field_id, owner)
+    db.get(AppSetting, 1).demo_date = dt.date(2027, 3, 1)
+    db.flush()
+
+    response = client.patch(
+        f"/fields/{field_id}", json={"sowing_date": "2026-10-01"}, headers=owner
+    )
+    assert response.status_code == 200, response.text
+    store.update_observations(
+        db, db.get(Field, field_id), dt.date(2027, 3, 1), today=dt.date(2027, 3, 10)
+    )
+
+    assert download.calls[-1] == (dt.date(2026, 12, 30), dt.date(2027, 3, 1))
+    assert checked(db, field_id) == (dt.date(2026, 10, 1), dt.date(2027, 3, 1))
+
+
+def test_deleting_the_field_deletes_its_observations(
+    client: TestClient,
+    db: Session,
+    field_id: int,
+    owner: dict[str, str],
+    download: FakeDownload,
+) -> None:
+    satellite(client, field_id, owner)
+
+    response = client.delete(f"/fields/{field_id}", headers=owner)
+
+    assert response.status_code == 204
+    rows = db.scalars(
+        select(SatelliteObservation).where(SatelliteObservation.field_id == field_id)
+    )
+    assert rows.all() == []
+
+
+def test_a_user_who_is_not_a_member_gets_404(
+    client: TestClient, field_id: int, sign_up: SignUp, download: FakeDownload
+) -> None:
+    _, stranger = sign_up()
+
+    response = client.get(f"/fields/{field_id}/satellite", headers=stranger)
+
+    assert response.status_code == 404
+    assert download.calls == []
+
+
+def test_a_new_outline_during_the_download_stores_nothing(
+    client: TestClient,
+    db: Session,
+    field_id: int,
+    owner: dict[str, str],
+    download: FakeDownload,
+) -> None:
+    def new_outline() -> None:
+        # What the demo seed does when it moves a field (api.db.seed)
+        db.execute(
+            update(Field)
+            .where(Field.id == field_id)
+            .values(geom=func.ST_Translate(Field.geom, 0.001, 0))
+        )
+        db.commit()
+
+    download.meanwhile = new_outline
+    body = satellite(client, field_id, owner)
+
+    assert body["observations"] == []
+    assert checked(db, field_id) == (None, None)
+    assert len(download.calls) == 1
+    # The next call downloads the new outline from the sowing
+    satellite(client, field_id, owner)
+    assert download.calls[1][0] == SOWING_DATE
+
+
+def test_a_range_moved_on_by_another_request_is_not_overwritten(
+    client: TestClient,
+    db: Session,
+    field_id: int,
+    owner: dict[str, str],
+    download: FakeDownload,
+) -> None:
+    def other_request() -> None:
+        db.execute(
+            update(Field)
+            .where(Field.id == field_id)
+            .values(
+                satellite_checked_from=SOWING_DATE,
+                satellite_checked_until=DEMO_DATE,
+            )
+        )
+        db.commit()
+
+    download.meanwhile = other_request
+    satellite(client, field_id, owner)
+
+    assert checked(db, field_id) == (SOWING_DATE, DEMO_DATE)
+    assert len(download.calls) == 1
