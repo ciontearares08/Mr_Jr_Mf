@@ -76,10 +76,13 @@ function StageRow({
   stage,
   toPct,
   asOfPct,
+  asOfLabel,
 }: {
   stage: TimelineStage;
   toPct: (iso: string) => number;
   asOfPct: number;
+  // The demo date as the farmer reads it, for the line's tooltip
+  asOfLabel: string;
 }) {
   const range: DateRange = stage.start;
   const leftPct = toPct(range.min);
@@ -92,8 +95,8 @@ function StageRow({
     stage.status === "current"
       ? "bg-primary/70 border-primary"
       : stage.status === "past"
-        ? "bg-emerald-600/65 border-emerald-700"
-        : "bg-slate-300/80 border-slate-400";
+        ? "border-muted-foreground/60 bg-muted-foreground/40"
+        : "border-border bg-secondary";
 
   return (
     <div
@@ -112,7 +115,9 @@ function StageRow({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className={`rounded-full border px-2 py-0.5 ${badge.className}`}>
+          <span
+            className={`rounded-full border px-2 py-0.5 ${badge.className}`}
+          >
             {badge.label}
           </span>
           <span className="text-muted-foreground">
@@ -128,7 +133,7 @@ function StageRow({
 
       <div className="relative h-9 w-full rounded bg-muted/50">
         <div
-          title={`Demo date (${asOfPct.toFixed(0)}%)`}
+          title={`Demo date: ${asOfLabel}`}
           style={{ left: `${asOfPct}%` }}
           className="pointer-events-none absolute top-0 bottom-0 z-20 w-0.5 -translate-x-1/2 bg-amber-500"
         />
@@ -189,7 +194,7 @@ export default function FieldTimeline() {
         <div>
           <h1 className="text-3xl font-bold text-primary">Field Timeline</h1>
           <p className="text-sm text-muted-foreground">
-            Growth stages from stub data for field #{id ?? "1"}
+            When each growth stage starts, from the earliest to the latest date
           </p>
         </div>
 
@@ -205,7 +210,7 @@ export default function FieldTimeline() {
 
       <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
         <span className="inline-flex items-center gap-1.5">
-          <span className="inline-block h-3 w-5 rounded border border-emerald-700 bg-emerald-600/65" />
+          <span className="inline-block h-3 w-5 rounded border border-muted-foreground/60 bg-muted-foreground/40" />
           Over / past stage
         </span>
         <span className="inline-flex items-center gap-1.5">
@@ -213,7 +218,7 @@ export default function FieldTimeline() {
           Current stage
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="inline-block h-3 w-5 rounded border border-slate-400 bg-slate-300/80" />
+          <span className="inline-block h-3 w-5 rounded border border-border bg-secondary" />
           Upcoming stage
         </span>
         <span className="inline-flex items-center gap-1.5">
@@ -254,6 +259,7 @@ export default function FieldTimeline() {
                 stage={stage}
                 toPct={axis.toPct}
                 asOfPct={axis.toPct(data.as_of)}
+                asOfLabel={formatShortDate(data.as_of)}
               />
             ))
           )}
