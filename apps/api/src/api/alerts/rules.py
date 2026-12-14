@@ -1,14 +1,39 @@
+"""Alert rules for soil water (S5-38): soil water low and waterlogging.
+
+Each rule looks at the demo date and the next 13 days, and returns at most one
+alert per dry or wet period, so the overview shows one card per problem.
+S6-31 stores what the rules return.
+"""
+
 from __future__ import annotations
 
 import datetime
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Any, TypedDict
+from typing import TypedDict
+
+from api.schemas.overview import AlertSeverity
+from api.schemas.timeline import TimelineDay
+
+# The demo date and the 13 days after it
+WINDOW_DAYS = 14
+
+# Below this share of the root zone's available water, the crop starts to
+# stress (the plan's limit). Below the critical limit it is severe.
+SOIL_WATER_LOW_PCT = 50.0
+SOIL_WATER_CRITICAL_PCT = 25.0
+
+# A layer is wet above DUL + 0.8 * (SAT - DUL): 80 % of the way from field
+# capacity to saturation, where air in the soil runs out for the roots
+WATERLOGGING_FRACTION = 0.8
+# Only the top 3 layers, where most roots of young wheat are
+WATERLOGGING_LAYERS = 3
+WATERLOGGING_MIN_DAYS = 3
 
 
 class AlertDict(TypedDict):
     type: str
-    severity: str
+    severity: AlertSeverity
     start_date: datetime.date
     end_date: datetime.date
     value: float
@@ -16,197 +41,110 @@ class AlertDict(TypedDict):
 
 @dataclass(frozen=True)
 class LayerLimits:
+    """The volumetric water limits (mm/mm) of one soil layer."""
+
     dul: float
     sat: float
-    ll15: float | None = None
 
 
-def _get(obj: Any, key: str, default: Any = None) -> Any:
-    if isinstance(obj, Mapping):
-        return obj.get(key, default)
-    return getattr(obj, key, default)
+@dataclass(frozen=True)
+class SoilWaterDay:
+    """The volumetric water of each layer on one day, top layer first.
+
+    The same shape as `simulation_daily.sw`. S6-31 builds it from the median
+    of the runs.
+    """
+
+    date: datetime.date
+    sw: Sequence[float]
 
 
-def _to_date(val: Any) -> datetime.date:
-    if isinstance(val, datetime.date) and not isinstance(val, datetime.datetime):
-        return val
-    if isinstance(val, datetime.datetime):
-        return val.date()
-    if isinstance(val, str):
-        return datetime.date.fromisoformat(val[:10])
-    raise ValueError(f"Unsupported date value: {val!r}")
-
-
-def _to_float(val: Any) -> float:
-    if isinstance(val, Mapping):
-        if "median" in val and val["median"] is not None:
-            return float(val["median"])
-        if "value" in val and val["value"] is not None:
-            return float(val["value"])
-    median = getattr(val, "median", None)
-    if median is not None:
-        return float(median)
-    return float(val)
-
-
-def _root_zone_usable_water_pct(day: Any, limits: Any) -> float | None:
-    """Return median root-zone usable water percentage (0-100) for a day, if available."""
-    for key in (
-        "root_zone_usable_water_pct",
-        "usable_water_pct",
-        "root_usable_water_pct",
-        "paw_pct",
-    ):
-        raw = _get(day, key)
-        if raw is not None:
-            return _to_float(raw)
-
-    # Fallback: compute from root-zone water / PAW and root-zone limits if provided
-    rz_water = None
-    for key in ("root_zone_water_mm", "root_zone_paw_mm", "paw"):
-        raw = _get(day, key)
-        if raw is not None:
-            rz_water = _to_float(raw)
-            break
-
-    if rz_water is None:
-        return None
-
-    rz_limits = _get(limits, "root_zone") or _get(limits, "root") or limits
-    min_val = (
-        _get(rz_limits, "ll15")
-        if _get(rz_limits, "ll15") is not None
-        else _get(rz_limits, "min", 0.0)
-    )
-    max_val = (
-        _get(rz_limits, "dul")
-        if _get(rz_limits, "dul") is not None
-        else _get(rz_limits, "max")
-    )
-    if max_val is None or float(max_val) <= float(min_val):
-        return None
-
-    pct = ((rz_water - float(min_val)) / (float(max_val) - float(min_val))) * 100.0
-    return max(0.0, min(100.0, pct))
-
-
-def _layer_limits(limits: Any, idx: int) -> LayerLimits | None:
-    layers = _get(limits, "layers") or _get(limits, "soil_layers") or limits
-    if isinstance(layers, Sequence) and not isinstance(layers, (str, bytes)):
-        if idx >= len(layers):
-            return None
-        entry = layers[idx]
-    elif isinstance(layers, Mapping) and idx in layers:
-        entry = layers[idx]
-    else:
-        return None
-
-    dul = _get(entry, "dul")
-    sat = _get(entry, "sat")
-    if dul is None or sat is None:
-        return None
-    ll15 = _get(entry, "ll15")
-    return LayerLimits(
-        dul=float(dul),
-        sat=float(sat),
-        ll15=float(ll15) if ll15 is not None else None,
-    )
-
-
-def _layer_water_value(day: Any, idx: int) -> float | None:
-    layers = _get(day, "layers") or _get(day, "soil_layers") or _get(day, "sw_layers")
-    if not isinstance(layers, Sequence) or isinstance(layers, (str, bytes)):
-        return None
-    if idx >= len(layers):
-        return None
-
-    entry = layers[idx]
-    for key in ("sw_mm", "water_mm", "sw", "water", "value", "median"):
-        val = _get(entry, key)
-        if val is not None:
-            return _to_float(val)
-    if isinstance(entry, (int, float)):
-        return float(entry)
-    return None
+def _in_window(day: datetime.date, demo_date: datetime.date) -> bool:
+    return demo_date <= day < demo_date + datetime.timedelta(days=WINDOW_DAYS)
 
 
 def soil_water_low(
-    days: Iterable[Any],
-    limits: Any,
-    demo_date: datetime.date | str,
+    days: Iterable[TimelineDay],
+    available_water_mm: float,
+    demo_date: datetime.date,
 ) -> list[AlertDict]:
-    """Alert when median root-zone usable water is < 50% on any of the next 14 days."""
-    start = _to_date(demo_date)
-    end_horizon = start + datetime.timedelta(days=14)
+    """One alert when the root zone is below 50 % of its available water.
 
-    alerts: list[AlertDict] = []
+    `days` is the `daily` list of the timeline, where `paw` is the water above
+    LL15 in the root zone in mm. `available_water_mm` is the most it can hold,
+    the sum of (DUL - LL15) * thickness over the root zone. The alert runs
+    from the first to the last dry day, its value is the lowest percentage,
+    and it is critical when any day is below 25 %.
+    """
+    if available_water_mm <= 0:
+        raise ValueError(f"available_water_mm must be positive: {available_water_mm}")
+
+    dry: list[tuple[datetime.date, float]] = []
     for day in days:
-        d = _to_date(_get(day, "date"))
-        if d < start or d >= end_horizon:
+        if not _in_window(day.date, demo_date):
             continue
+        pct = day.paw.median / available_water_mm * 100.0
+        if pct < SOIL_WATER_LOW_PCT:
+            dry.append((day.date, pct))
 
-        pct = _root_zone_usable_water_pct(day, limits)
-        if pct is None or pct >= 50.0:
-            continue
-
-        severity = "high" if pct < 25.0 else "warning"
-        alerts.append(
-            {
-                "type": "soil_water_low",
-                "severity": severity,
-                "start_date": d,
-                "end_date": d,
-                "value": round(pct, 4),
-            }
-        )
-
-    return alerts
+    if not dry:
+        return []
+    lowest = min(pct for _, pct in dry)
+    return [
+        {
+            "type": "soil_water_low",
+            "severity": AlertSeverity.critical
+            if lowest < SOIL_WATER_CRITICAL_PCT
+            else AlertSeverity.warning,
+            "start_date": min(d for d, _ in dry),
+            "end_date": max(d for d, _ in dry),
+            "value": round(lowest, 1),
+        }
+    ]
 
 
 def waterlogging(
-    days: Iterable[Any],
-    limits: Any,
-    demo_date: datetime.date | str,
+    days: Iterable[SoilWaterDay],
+    layers: Sequence[LayerLimits],
+    demo_date: datetime.date,
 ) -> list[AlertDict]:
-    """Alert when a top-3 soil layer exceeds DUL + 0.8 * (SAT - DUL) for 3 consecutive days."""
-    _ = _to_date(demo_date)
-    ordered_days = sorted(days, key=lambda item: _to_date(_get(item, "date")))
+    """One alert per wet period of 3 days or more in the top 3 layers.
 
-    thresholds: dict[int, float] = {}
-    for idx in range(3):
-        lim = _layer_limits(limits, idx)
-        if lim is not None:
-            thresholds[idx] = lim.dul + 0.8 * (lim.sat - lim.dul)
-
-    if not thresholds:
-        return []
+    A day is wet when any of the top 3 layers is above its limit. The alert
+    runs from the first to the last wet day of the period, and its value is
+    the highest volumetric water of a wet layer.
+    """
+    limits = [
+        limit.dul + WATERLOGGING_FRACTION * (limit.sat - limit.dul)
+        for limit in layers[:WATERLOGGING_LAYERS]
+    ]
 
     alerts: list[AlertDict] = []
-    for idx, threshold in thresholds.items():
-        streak: list[tuple[datetime.date, float]] = []
+    streak: list[tuple[datetime.date, float]] = []
 
-        for day in ordered_days:
-            d = _to_date(_get(day, "date"))
-            val = _layer_water_value(day, idx)
+    def close_streak() -> None:
+        if len(streak) >= WATERLOGGING_MIN_DAYS:
+            alerts.append(
+                {
+                    "type": "waterlogging",
+                    "severity": AlertSeverity.critical,
+                    "start_date": streak[0][0],
+                    "end_date": streak[-1][0],
+                    "value": round(max(sw for _, sw in streak), 3),
+                }
+            )
+        streak.clear()
 
-            if val is not None and val > threshold:
-                if streak and (d - streak[-1][0]).days == 1:
-                    streak.append((d, val))
-                else:
-                    streak = [(d, val)]
-
-                if len(streak) >= 3:
-                    worst_val = max(v for _, v in streak)
-                    alerts.append(
-                        {
-                            "type": "waterlogging",
-                            "severity": "high",
-                            "start_date": streak[0][0],
-                            "end_date": streak[-1][0],
-                            "value": round(worst_val, 4),
-                        }
-                    )
-            else:
-                streak = []
+    for day in sorted(days, key=lambda d: d.date):
+        if not _in_window(day.date, demo_date):
+            continue
+        wet = [sw for sw, limit in zip(day.sw, limits, strict=False) if sw > limit]
+        if not wet:
+            close_streak()
+            continue
+        if streak and (day.date - streak[-1][0]).days != 1:
+            close_streak()
+        streak.append((day.date, max(wet)))
+    close_streak()
 
     return alerts

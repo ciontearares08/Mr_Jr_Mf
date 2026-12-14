@@ -1,124 +1,138 @@
+"""Unit tests for the soil water alert rules (S5-38). They need no database."""
+
 import datetime
 
-from api.alerts.rules import soil_water_low, waterlogging
+import pytest
+
+from api.alerts.rules import (
+    LayerLimits,
+    SoilWaterDay,
+    soil_water_low,
+    waterlogging,
+)
+from api.schemas.common import FloatRange
+from api.schemas.overview import AlertSeverity
+from api.schemas.timeline import TimelineDay
+
+DEMO = datetime.date(2026, 5, 1)
+# The root zone holds 200 mm above LL15, so 100 mm is 50 %
+AVAILABLE_MM = 200.0
+# DUL 0.30 and SAT 0.45 give a limit of 0.30 + 0.8 * 0.15 = 0.42
+LAYERS = [LayerLimits(dul=0.30, sat=0.45)] * 3
 
 
-def _make_sw_day(day: datetime.date, pct: float) -> dict[str, object]:
-    return {"date": day, "usable_water_pct": pct}
+def day_on(offset: int) -> datetime.date:
+    return DEMO + datetime.timedelta(days=offset)
 
 
-def _make_layer_day(
-    day: datetime.date, l0: float, l1: float, l2: float
-) -> dict[str, object]:
-    return {
-        "date": day,
-        "layers": [
-            {"sw": l0},
-            {"sw": l1},
-            {"sw": l2},
-        ],
-    }
+def timeline_day(offset: int, paw_mm: float) -> TimelineDay:
+    def same(value: float) -> FloatRange:
+        return FloatRange(min=value, median=value, max=value)
+
+    return TimelineDay(
+        date=day_on(offset),
+        stage_code="StemElongation",
+        zadoks=31,
+        lai=same(3.0),
+        biomass=same(5000.0),
+        grain_yield=same(0.0),
+        paw=same(paw_mm),
+    )
 
 
-def test_soil_water_low_fires_and_escalates_severity() -> None:
-    demo = datetime.date(2025, 6, 1)
-    days = [
-        _make_sw_day(demo + datetime.timedelta(days=1), 40.0),
-        _make_sw_day(demo + datetime.timedelta(days=2), 18.0),
+def wet_day(offset: int, top: float) -> SoilWaterDay:
+    return SoilWaterDay(date=day_on(offset), sw=[top, 0.30, 0.30, 0.25])
+
+
+def test_a_dry_fortnight_gives_one_alert() -> None:
+    days = [timeline_day(i, 80.0) for i in range(14)]
+
+    alerts = soil_water_low(days, AVAILABLE_MM, DEMO)
+
+    assert alerts == [
+        {
+            "type": "soil_water_low",
+            "severity": AlertSeverity.warning,
+            "start_date": day_on(0),
+            "end_date": day_on(13),
+            "value": 40.0,
+        }
     ]
 
-    alerts = soil_water_low(days, limits={}, demo_date=demo)
 
-    assert len(alerts) == 2
-    assert alerts[0]["type"] == "soil_water_low"
-    assert alerts[0]["severity"] == "warning"
-    assert alerts[0]["start_date"] == datetime.date(2025, 6, 2)
-    assert alerts[1]["severity"] == "high"
-    assert alerts[1]["value"] == 18.0
+def test_one_day_below_25_pct_makes_it_critical() -> None:
+    days = [timeline_day(1, 90.0), timeline_day(2, 40.0), timeline_day(3, 90.0)]
+
+    [alert] = soil_water_low(days, AVAILABLE_MM, DEMO)
+
+    assert alert["severity"] == AlertSeverity.critical
+    assert alert["value"] == 20.0
 
 
-def test_soil_water_low_does_not_fire_above_50_pct() -> None:
-    demo = datetime.date(2025, 6, 1)
-    days = [
-        _make_sw_day(demo + datetime.timedelta(days=1), 65.0),
-        _make_sw_day(demo + datetime.timedelta(days=2), 80.0),
+def test_the_borders_are_not_below_the_limits() -> None:
+    # 100 mm is 50 % (no alert), 50 mm is 25 % (a warning, not critical)
+    assert soil_water_low([timeline_day(0, 100.0)], AVAILABLE_MM, DEMO) == []
+    [alert] = soil_water_low([timeline_day(0, 50.0)], AVAILABLE_MM, DEMO)
+    assert alert["severity"] == AlertSeverity.warning
+
+
+def test_soil_water_low_ignores_days_outside_the_window() -> None:
+    days = [timeline_day(-1, 10.0), timeline_day(14, 10.0)]
+
+    assert soil_water_low(days, AVAILABLE_MM, DEMO) == []
+
+
+def test_soil_water_low_needs_a_positive_capacity() -> None:
+    with pytest.raises(ValueError):
+        soil_water_low([timeline_day(0, 10.0)], 0.0, DEMO)
+
+
+def test_five_wet_days_give_one_waterlogging_alert() -> None:
+    days = [wet_day(i, 0.43 + i / 1000) for i in range(5)]
+
+    alerts = waterlogging(days, LAYERS, DEMO)
+
+    assert alerts == [
+        {
+            "type": "waterlogging",
+            "severity": AlertSeverity.critical,
+            "start_date": day_on(0),
+            "end_date": day_on(4),
+            "value": 0.434,
+        }
     ]
 
-    assert soil_water_low(days, limits={}, demo_date=demo) == []
+
+def test_two_wet_days_are_not_waterlogging() -> None:
+    days = [wet_day(0, 0.44), wet_day(1, 0.44), wet_day(2, 0.35)]
+
+    assert waterlogging(days, LAYERS, DEMO) == []
 
 
-def test_soil_water_low_border_values() -> None:
-    demo = datetime.date(2025, 6, 1)
-    # 50.0% is not below 50% (no alert); 25.0% is not below 25% (warning, not high)
-    days = [
-        _make_sw_day(demo, 50.0),
-        _make_sw_day(demo + datetime.timedelta(days=1), 25.0),
+def test_a_dry_day_splits_two_wet_periods() -> None:
+    days = [wet_day(i, 0.44) for i in (0, 1, 2, 4, 5, 6)] + [wet_day(3, 0.35)]
+
+    alerts = waterlogging(days, LAYERS, DEMO)
+
+    assert [(a["start_date"], a["end_date"]) for a in alerts] == [
+        (day_on(0), day_on(2)),
+        (day_on(4), day_on(6)),
     ]
 
-    alerts = soil_water_low(days, limits={}, demo_date=demo)
 
-    assert len(alerts) == 1
-    assert alerts[0]["severity"] == "warning"
-    assert alerts[0]["value"] == 25.0
+def test_the_limit_itself_is_not_wet() -> None:
+    days = [wet_day(i, 0.42) for i in range(3)]
 
-
-def test_waterlogging_fires_for_three_consecutive_days() -> None:
-    demo = datetime.date(2025, 5, 1)
-    # DUL=100, SAT=150 -> threshold = 100 + 0.8 * 50 = 140.0
-    limits = {
-        "layers": [
-            {"dul": 100.0, "sat": 150.0},
-            {"dul": 90.0, "sat": 140.0},
-            {"dul": 90.0, "sat": 140.0},
-        ]
-    }
-    days = [
-        _make_layer_day(datetime.date(2025, 5, 2), 145.0, 100.0, 100.0),
-        _make_layer_day(datetime.date(2025, 5, 3), 148.0, 100.0, 100.0),
-        _make_layer_day(datetime.date(2025, 5, 4), 142.0, 100.0, 100.0),
-    ]
-
-    alerts = waterlogging(days, limits=limits, demo_date=demo)
-
-    assert len(alerts) == 1
-    assert alerts[0]["type"] == "waterlogging"
-    assert alerts[0]["start_date"] == datetime.date(2025, 5, 2)
-    assert alerts[0]["end_date"] == datetime.date(2025, 5, 4)
-    assert alerts[0]["value"] == 148.0
+    assert waterlogging(days, LAYERS, DEMO) == []
 
 
-def test_waterlogging_does_not_fire_for_two_consecutive_days() -> None:
-    demo = datetime.date(2025, 5, 1)
-    limits = {
-        "layers": [
-            {"dul": 100.0, "sat": 150.0},
-            {"dul": 90.0, "sat": 140.0},
-            {"dul": 90.0, "sat": 140.0},
-        ]
-    }
-    days = [
-        _make_layer_day(datetime.date(2025, 5, 2), 145.0, 100.0, 100.0),
-        _make_layer_day(datetime.date(2025, 5, 3), 146.0, 100.0, 100.0),
-        _make_layer_day(datetime.date(2025, 5, 4), 110.0, 100.0, 100.0),
-    ]
+def test_waterlogging_ignores_a_wet_week_in_the_past() -> None:
+    days = [wet_day(i, 0.44) for i in range(-10, -3)]
 
-    assert waterlogging(days, limits=limits, demo_date=demo) == []
+    assert waterlogging(days, LAYERS, DEMO) == []
 
 
-def test_waterlogging_border_value_equal_to_threshold_does_not_fire() -> None:
-    demo = datetime.date(2025, 5, 1)
-    # Threshold is exactly 140.0; rule requires strictly above threshold
-    limits = {
-        "layers": [
-            {"dul": 100.0, "sat": 150.0},
-            {"dul": 90.0, "sat": 140.0},
-            {"dul": 90.0, "sat": 140.0},
-        ]
-    }
-    days = [
-        _make_layer_day(datetime.date(2025, 5, 2), 140.0, 100.0, 100.0),
-        _make_layer_day(datetime.date(2025, 5, 3), 140.0, 100.0, 100.0),
-        _make_layer_day(datetime.date(2025, 5, 4), 140.0, 100.0, 100.0),
-    ]
+def test_the_fourth_layer_is_not_checked() -> None:
+    days = [SoilWaterDay(date=day_on(i), sw=[0.30, 0.30, 0.30, 0.50]) for i in range(3)]
 
-    assert waterlogging(days, limits=limits, demo_date=demo) == []
+    assert waterlogging(days, LAYERS + [LayerLimits(dul=0.30, sat=0.45)], DEMO) == []
