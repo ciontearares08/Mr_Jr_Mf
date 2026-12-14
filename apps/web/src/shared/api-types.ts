@@ -50,10 +50,12 @@ export interface paths {
         get: operations["read_field_fields__field_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Field */
+        delete: operations["delete_field_fields__field_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Update Field */
+        patch: operations["update_field_fields__field_id__patch"];
         trace?: never;
     };
     "/fields/{field_id}/overview": {
@@ -688,6 +690,21 @@ export interface components {
          * @enum {string}
          */
         FieldRole: "owner" | "viewer";
+        /** FieldUpdate */
+        FieldUpdate: {
+            /**
+             * Name
+             * @description The name of the field
+             */
+            name?: string | null;
+            /**
+             * Sowing Date
+             * @description The day the farmer sows. Leave out with a window
+             */
+            sowing_date?: string | null;
+            /** @description Let APSIM pick the day. Leave out with a date */
+            sowing_window?: components["schemas"]["SowingWindow"] | null;
+        };
         /**
          * FloatRange
          * @description Spread of a value across the ensemble runs.
@@ -1397,6 +1414,70 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FieldRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_field_fields__field_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                field_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_field_fields__field_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                field_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FieldUpdate"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

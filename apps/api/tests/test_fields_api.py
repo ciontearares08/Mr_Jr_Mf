@@ -5,11 +5,13 @@ import datetime
 import pytest
 from conftest import SignUp
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from api.db.models.field import Field
 from api.db.models.field_member import FieldMember, FieldRole
+from api.db.models.simulation import SimulationRun
 
 SQUARE = [
     [10.38, 55.40],
@@ -120,3 +122,193 @@ def test_the_database_rejects_a_date_and_a_window(db: Session, field_id: int) ->
     field.sowing_date = datetime.date(2026, 9, 20)
     with pytest.raises(IntegrityError, match="ck_fields_sowing_date_or_window"):
         db.flush()
+
+
+def test_the_owner_can_update_field_name_and_sowing_date(
+    client: TestClient, owner: dict[str, str], field_id: int
+) -> None:
+    response = client.patch(
+        f"/fields/{field_id}",
+        json={"name": "South field", "sowing_date": "2026-09-20"},
+        headers=owner,
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["name"] == "South field"
+    assert body["sowing_date"] == "2026-09-20"
+    assert body["sowing_window"] is None
+    assert body["role"] == "owner"
+
+
+def runs_of(db: Session, field_id: int) -> set[str]:
+    hashes = db.scalars(
+        select(SimulationRun.inputs_hash).where(SimulationRun.field_id == field_id)
+    )
+    return set(hashes)
+
+
+def test_a_new_sowing_date_queues_a_new_job(
+    client: TestClient, db: Session, owner: dict[str, str], field_id: int
+) -> None:
+    before = runs_of(db, field_id)
+
+    response = client.patch(
+        f"/fields/{field_id}", json={"sowing_date": "2026-09-20"}, headers=owner
+    )
+
+    assert response.status_code == 200
+    db.expire_all()
+    after = runs_of(db, field_id)
+    assert after - before, "no new job"
+
+
+def test_a_new_name_queues_no_job(
+    client: TestClient, db: Session, owner: dict[str, str], field_id: int
+) -> None:
+    before = runs_of(db, field_id)
+
+    response = client.patch(
+        f"/fields/{field_id}", json={"name": "South field"}, headers=owner
+    )
+
+    assert response.status_code == 200
+    db.expire_all()
+    assert runs_of(db, field_id) == before
+
+
+def test_patch_rejects_a_null_name_with_422(
+    client: TestClient, owner: dict[str, str], field_id: int
+) -> None:
+    response = client.patch(f"/fields/{field_id}", json={"name": None}, headers=owner)
+
+    assert response.status_code == 422
+
+
+def test_the_owner_can_switch_back_to_sowing_window(
+    client: TestClient, owner: dict[str, str], field_id: int
+) -> None:
+    client.patch(
+        f"/fields/{field_id}",
+        json={"sowing_date": "2026-09-20"},
+        headers=owner,
+    )
+    response = client.patch(
+        f"/fields/{field_id}",
+        json={"sowing_window": {"start": "2026-10-01", "end": "2026-10-15"}},
+        headers=owner,
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["sowing_window"] == {"start": "2026-10-01", "end": "2026-10-15"}
+    assert body["sowing_date"] is None
+
+
+def test_a_viewer_cannot_update_the_field(
+    client: TestClient, db: Session, field_id: int, sign_up: SignUp
+) -> None:
+    _, viewer = sign_up()
+    viewer_id = client.get("/auth/me", headers=viewer).json()["id"]
+    db.add(FieldMember(field_id=field_id, user_id=viewer_id, role=FieldRole.viewer))
+    db.commit()
+
+    response = client.patch(
+        f"/fields/{field_id}",
+        json={"name": "Viewer edit"},
+        headers=viewer,
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Field not found"}
+    assert db.get_one(Field, field_id).name == NEW_FIELD["name"]
+
+
+def test_a_stranger_cannot_update_the_field(
+    client: TestClient, db: Session, field_id: int, sign_up: SignUp
+) -> None:
+    _, stranger = sign_up()
+
+    response = client.patch(
+        f"/fields/{field_id}",
+        json={"name": "Stranger edit"},
+        headers=stranger,
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Field not found"}
+    assert db.get_one(Field, field_id).name == NEW_FIELD["name"]
+
+
+def test_patch_rejects_both_sowing_date_and_window_with_422(
+    client: TestClient, owner: dict[str, str], field_id: int
+) -> None:
+    response = client.patch(
+        f"/fields/{field_id}",
+        json={
+            "sowing_date": "2026-09-20",
+            "sowing_window": {"start": "2026-09-15", "end": "2026-10-05"},
+        },
+        headers=owner,
+    )
+
+    assert response.status_code == 422
+
+
+def test_patch_rejects_geometry_or_extra_fields_with_422(
+    client: TestClient, owner: dict[str, str], field_id: int
+) -> None:
+    response = client.patch(
+        f"/fields/{field_id}",
+        json={"geometry": {"type": "Polygon", "coordinates": [SQUARE]}},
+        headers=owner,
+    )
+
+    assert response.status_code == 422
+
+
+def test_the_owner_can_delete_the_field_and_cascade_members(
+    client: TestClient,
+    db: Session,
+    owner: dict[str, str],
+    field_id: int,
+    sign_up: SignUp,
+) -> None:
+    _, viewer = sign_up()
+    viewer_id = client.get("/auth/me", headers=viewer).json()["id"]
+    db.add(FieldMember(field_id=field_id, user_id=viewer_id, role=FieldRole.viewer))
+    db.commit()
+
+    response = client.delete(f"/fields/{field_id}", headers=owner)
+
+    assert response.status_code == 204
+    assert db.get(Field, field_id) is None
+    assert (
+        db.execute(select(FieldMember).where(FieldMember.field_id == field_id)).all()
+        == []
+    )
+
+
+def test_a_viewer_cannot_delete_the_field(
+    client: TestClient, db: Session, field_id: int, sign_up: SignUp
+) -> None:
+    _, viewer = sign_up()
+    viewer_id = client.get("/auth/me", headers=viewer).json()["id"]
+    db.add(FieldMember(field_id=field_id, user_id=viewer_id, role=FieldRole.viewer))
+    db.commit()
+
+    response = client.delete(f"/fields/{field_id}", headers=viewer)
+
+    assert response.status_code == 404
+    assert db.get(Field, field_id) is not None
+
+
+def test_a_stranger_cannot_delete_the_field(
+    client: TestClient, db: Session, field_id: int, sign_up: SignUp
+) -> None:
+    _, stranger = sign_up()
+
+    response = client.delete(f"/fields/{field_id}", headers=stranger)
+
+    assert response.status_code == 404
+    assert db.get(Field, field_id) is not None
