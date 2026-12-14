@@ -110,7 +110,10 @@ export default function Account() {
       {loaded.status === "ready" && (
         <div className="flex flex-col gap-6">
           <AccountDetails account={loaded.account} />
-          <AccountFields fields={loaded.fields} />
+          <AccountFields
+            fields={loaded.fields}
+            canCreate={loaded.account.email_verified}
+          />
           <PasswordCard hasPassword={loaded.account.has_password} />
           <LogoutEverywhereCard />
         </div>
@@ -129,8 +132,18 @@ function AccountDetails({ account }: { account: AccountData }) {
         <dl className="grid grid-cols-[max-content_1fr] gap-x-8 gap-y-3 text-sm">
           <dt className="text-muted-foreground">Email</dt>
           <dd className="break-all">{account.email}</dd>
-          <dt className="text-muted-foreground">Signs in with</dt>
-          <dd>{account.has_password ? "Email and password" : "Google"}</dd>
+          <dt className="text-muted-foreground">Email confirmed</dt>
+          <dd>
+            {account.email_verified
+              ? "Yes"
+              : "No. Open the link in the email we sent you."}
+          </dd>
+          {/* A password user can also link Google (S9-04), and the API does
+              not say which accounts are linked, so only the password is shown */}
+          <dt className="text-muted-foreground">Password</dt>
+          <dd>
+            {account.has_password ? "Set" : "None, you sign in with Google"}
+          </dd>
           <dt className="text-muted-foreground">Member since</dt>
           <dd>{memberSince(account.created_at)}</dd>
         </dl>
@@ -139,7 +152,14 @@ function AccountDetails({ account }: { account: AccountData }) {
   );
 }
 
-function AccountFields({ fields }: { fields: AccountField[] }) {
+function AccountFields({
+  fields,
+  canCreate,
+}: {
+  fields: AccountField[];
+  // Only a confirmed user can create a field (S9-04), the API answers 403
+  canCreate: boolean;
+}) {
   return (
     <Card>
       <CardHeader>
@@ -154,9 +174,15 @@ function AccountFields({ fields }: { fields: AccountField[] }) {
             <p className="text-sm text-muted-foreground">
               You have no fields yet.
             </p>
-            <Link to="/fields/new" className={buttonVariants()}>
-              Create a field
-            </Link>
+            {canCreate ? (
+              <Link to="/fields/new" className={buttonVariants()}>
+                Create a field
+              </Link>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                Confirm your email address to create a field.
+              </p>
+            )}
           </div>
         ) : (
           <Table>
@@ -236,6 +262,11 @@ function ChangePasswordForm() {
     e.preventDefault();
     setError(null);
     setDone(false);
+    // The browser skips the required check while the field is read-only
+    if (!current) {
+      setError("Enter your current password.");
+      return;
+    }
     if (next !== confirm) {
       setError("The new passwords do not match.");
       return;
