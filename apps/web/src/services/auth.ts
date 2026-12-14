@@ -2,6 +2,8 @@ import type { components } from "@/shared/api-types";
 import { API_URL } from "./config";
 
 type Token = components["schemas"]["Token"];
+type AuthProviders = components["schemas"]["AuthProviders"];
+type VerifyEmailResult = components["schemas"]["VerifyEmailResult"];
 
 /*
 The sign-in state of this browser tab, in one place.
@@ -145,6 +147,36 @@ export function refreshAccessToken(): Promise<string | null> {
   return refreshing;
 }
 
+/**
+ * Where the browser goes to sign in with Google. A full page visit, not a
+ * fetch: Google shows its own sign-in page, then sends the browser back to the
+ * API, which sets the refresh cookie and opens /login/google in the web app.
+ */
+export const GOOGLE_LOGIN_URL = `${API_URL}/auth/google/login`;
+
+let providers: Promise<AuthProviders> | null = null;
+
+/**
+ * Which other ways to sign in are on (GET /auth/providers). Only an answer is
+ * kept for the page load. When the API cannot be reached (for example while
+ * it starts on the cloud), nothing extra is shown, and the next login or
+ * sign-up page asks again.
+ */
+export function authProviders(): Promise<AuthProviders> {
+  providers ??= fetch(`${API_URL}/auth/providers`)
+    .then((response) => {
+      if (!response.ok) {
+        throw new Error(`GET /auth/providers answered ${response.status}`);
+      }
+      return response.json() as Promise<AuthProviders>;
+    })
+    .catch(() => {
+      providers = null;
+      return { google: false };
+    });
+  return providers;
+}
+
 /** After a page reload: true when the refresh cookie still signs this tab in. */
 export async function restoreSession(): Promise<boolean> {
   return (await refreshAccessToken()) !== null;
@@ -165,6 +197,29 @@ export async function logout(): Promise<void> {
   } finally {
     setState({ status: "signed_out" });
   }
+}
+
+/**
+ * End every session of this account (POST /auth/logout-all): every device and
+ * browser, this tab included, and the refresh cookie. Unlike logout(), the tab
+ * only signs out when that worked, and a failure throws AuthError, so the page
+ * can say that the other devices are still logged in.
+ */
+export async function logoutEverywhere(): Promise<void> {
+  const headers = new Headers();
+  if (state.status === "signed_in") {
+    headers.set("Authorization", `Bearer ${state.accessToken}`);
+  }
+  const response = await fetch(`${API_URL}/auth/logout-all`, {
+    method: "POST",
+    credentials: "include",
+    headers,
+  });
+  // A 401 means no session of this tab was left to end
+  if (!response.ok && response.status !== 401) {
+    throw new AuthError(await errorDetail(response));
+  }
+  setState({ status: "signed_out" });
 }
 
 async function currentToken(): Promise<string | null> {
@@ -211,4 +266,47 @@ export async function apiFetch(
     return response;
   }
   return send(path, init, token);
+}
+
+export type ResendResult = "sent" | "already_confirmed" | "too_many" | "failed";
+
+/**
+ * Ask for a new confirmation email (POST /auth/verify-email/resend, S9-04).
+ * The API allows 3 per user per hour and answers 409 when the address is
+ * already confirmed, for example in another tab.
+ */
+export async function resendVerificationEmail(): Promise<ResendResult> {
+  try {
+    const response = await apiFetch("/auth/verify-email/resend", {
+      method: "POST",
+    });
+    if (response.ok) return "sent";
+    if (response.status === 409) return "already_confirmed";
+    if (response.status === 429) return "too_many";
+    return "failed";
+  } catch {
+    return "failed";
+  }
+}
+
+export type ConfirmResult = "ok" | "expired" | "invalid" | "failed";
+
+/**
+ * Confirm the email address with the token from the link in the email
+ * (POST /auth/verify-email, S9-04). Needs no sign-in: the token proves that
+ * the user got the email. "failed" when the API cannot be reached.
+ */
+export async function confirmEmail(token: string): Promise<ConfirmResult> {
+  try {
+    const response = await fetch(`${API_URL}/auth/verify-email`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token }),
+    });
+    if (!response.ok) return "failed";
+    const body = (await response.json()) as VerifyEmailResult;
+    return body.result;
+  } catch {
+    return "failed";
+  }
 }
