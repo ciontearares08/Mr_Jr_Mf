@@ -25,7 +25,8 @@ SQL_CONNECTION="${PROJECT_ID}:${REGION}:${SQL_INSTANCE}"
 
 # One service account per part, each with only the roles it needs:
 #   api      Cloud SQL, the database-url-app and jwt-secret-key secrets (serves
-#            the web app, and also runs the demo seed)
+#            the web app, and also runs the demo seed), and the three Google
+#            sign-in secrets once google-login.sh has made them
 #   worker   Cloud SQL, the database-url-app secret, calling the private sim
 #   sim      none
 #   migrate  Cloud SQL, the database-url (postgres) and app-db-password secrets
@@ -42,6 +43,12 @@ SECRET_DATABASE_URL="database-url"
 SECRET_DATABASE_URL_APP="database-url-app"
 SECRET_APP_DB_PASSWORD="app-db-password"
 SECRET_JWT="jwt-secret-key"
+# Google sign-in. Made by google-login.sh, not setup.sh, because the client ID
+# and secret come from an OAuth client made by hand in the Cloud console.
+# deploy.sh turns Google sign-in on only when all three exist.
+SECRET_GOOGLE_CLIENT_ID="google-client-id"
+SECRET_GOOGLE_CLIENT_SECRET="google-client-secret"
+SECRET_SESSION="session-secret-key"
 
 # Cloud Run names
 API_SERVICE="agri-api"
