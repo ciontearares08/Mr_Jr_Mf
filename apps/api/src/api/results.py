@@ -2,9 +2,10 @@
 
 The worker stores one simulation_daily row per day for each run of a job. The
 overview and timeline routes read them through these functions. A job has one
-run until the ensemble arrives (S5-31), and the functions already work for N
-runs: every value becomes a range (min, median, max) over the runs. With one
-run, min, median and max are the same.
+run per member of the ensemble (S5-31), and every value becomes a range (min,
+median, max) over the runs that worked. With one run, min, median and max are
+the same. A done job can have a few failed runs (see api.jobs.status), and
+those are left out.
 
 Two functions work on one run:
 
@@ -25,7 +26,8 @@ from pathlib import Path
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from api.db.models.simulation import RunStatus, SimulationDaily, SimulationRun
+from api.db.models.simulation import SimulationDaily, SimulationRun
+from api.jobs.status import done_runs, job_is_done
 from api.schemas.common import DateRange, FloatRange
 
 # The stage list of the sim service, with the farmer names and notes (S3-08, S3-13)
@@ -44,7 +46,8 @@ TILLERING = "Tillering"
 # version it was queued with (in its inputs), and an older job counts as stale.
 # Raise it when the meaning of a stored column changes.
 # 1: before results_version existed. 2: paw in mm and the stem count (PR #50).
-RESULTS_VERSION = 2
+# 3: the ensemble (S5-31). A one-run job from before counts as stale.
+RESULTS_VERSION = 3
 
 UNITS = {"lai": "m²/m²", "biomass": "g/m²", "grain_yield": "kg/ha", "paw": "mm"}
 
@@ -98,6 +101,7 @@ class DayValues:
 @dataclass(frozen=True)
 class FinishedJob:
     job_id: uuid.UUID
+    # The runs that worked. The failed runs of a done job are left out.
     runs: list[SimulationRun]
     # The daily rows of each run, by run id, oldest first
     days: dict[int, list[SimulationDaily]]
@@ -109,12 +113,16 @@ class FinishedJob:
 
 
 def newest_finished_job(db: Session, field_id: int) -> FinishedJob | None:
-    """Return the newest job of the field whose runs are all done, or None."""
+    """Return the newest done job of the field, or None.
+
+    Done is the rule of api.jobs.status.job_status: finished, with at least
+    MIN_DONE_PERCENT of its runs done.
+    """
     job_id = db.scalar(
         select(SimulationRun.job_id)
         .where(SimulationRun.field_id == field_id)
         .group_by(SimulationRun.job_id)
-        .having(func.bool_and(SimulationRun.status == RunStatus.done))
+        .having(job_is_done())
         .order_by(func.max(SimulationRun.created_at).desc())
         .limit(1)
     )
@@ -124,14 +132,15 @@ def newest_finished_job(db: Session, field_id: int) -> FinishedJob | None:
 
 
 def finished_job(db: Session, job_id: uuid.UUID) -> FinishedJob:
-    """Load a job whose runs are all done, with the daily rows of each run."""
-    runs = list(
+    """Load a done job, with the daily rows of each run that worked."""
+    all_runs = list(
         db.scalars(
             select(SimulationRun)
             .where(SimulationRun.job_id == job_id)
             .order_by(SimulationRun.id)
         )
     )
+    runs = done_runs(all_runs)
     days: dict[int, list[SimulationDaily]] = {run.id: [] for run in runs}
     for day in db.scalars(
         select(SimulationDaily)
@@ -140,8 +149,8 @@ def finished_job(db: Session, job_id: uuid.UUID) -> FinishedJob:
     ):
         days[day.run_id].append(day)
 
-    finished = [run.finished_at or run.created_at for run in runs]
-    inputs = runs[0].inputs or {}
+    finished = [run.finished_at or run.created_at for run in all_runs]
+    inputs = all_runs[0].inputs or {}
     demo_date = inputs.get("demo_date")
     return FinishedJob(
         job_id=job_id,

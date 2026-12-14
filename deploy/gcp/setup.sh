@@ -3,6 +3,9 @@
 #
 # Creates the image repository, the Cloud SQL database, the secrets and one
 # service account per part. Safe to run again: it skips what already exists.
+# Run it again after pulling a change to it, before deploy.sh: it also gives
+# new roles. It takes no roles away. deploy.sh takes away the site's and the
+# worker's old access to database-url in its last step.
 #
 # Run from the repo root, in Cloud Shell or any shell with gcloud, curl and openssl:
 #   gcloud config set project YOUR_PROJECT
@@ -87,6 +90,23 @@ if ! gcloud secrets describe "${SECRET_DATABASE_URL}" >/dev/null 2>&1; then
         gcloud secrets create "${SECRET_DATABASE_URL}" --replication-policy=automatic --data-file=-
     unset db_password
 fi
+if ! gcloud secrets describe "${SECRET_DATABASE_URL_APP}" >/dev/null 2>&1; then
+    # The password of the app's own database user. The agri-db-user job in
+    # deploy.sh reads app-db-password and gives the user this password; the
+    # site, the worker and the seed read database-url-app. Both come from this
+    # one variable, so they always match.
+    app_password="$(openssl rand -hex 24)"
+    if gcloud secrets describe "${SECRET_APP_DB_PASSWORD}" >/dev/null 2>&1; then
+        printf '%s' "${app_password}" |
+            gcloud secrets versions add "${SECRET_APP_DB_PASSWORD}" --data-file=-
+    else
+        printf '%s' "${app_password}" |
+            gcloud secrets create "${SECRET_APP_DB_PASSWORD}" --replication-policy=automatic --data-file=-
+    fi
+    printf '%s' "postgresql+psycopg://${APP_DB_USER}:${app_password}@/${DB_NAME}?host=/cloudsql/${SQL_CONNECTION}" |
+        gcloud secrets create "${SECRET_DATABASE_URL_APP}" --replication-policy=automatic --data-file=-
+    unset app_password
+fi
 if ! gcloud secrets describe "${SECRET_JWT}" >/dev/null 2>&1; then
     openssl rand -hex 32 | tr -d '\n' |
         gcloud secrets create "${SECRET_JWT}" --replication-policy=automatic --data-file=-
@@ -98,7 +118,7 @@ fi
 # then give only the service account that uses it access, as below.
 
 echo "5. Service accounts"
-for sa in "${API_SA}" "${WORKER_SA}" "${SIM_SA}"; do
+for sa in "${API_SA}" "${WORKER_SA}" "${SIM_SA}" "${MIGRATE_SA}"; do
     if ! gcloud iam service-accounts describe "${sa}" >/dev/null 2>&1; then
         gcloud iam service-accounts create "${sa%%@*}" --display-name="Runs ${sa%%@*}"
     fi
@@ -120,16 +140,25 @@ retry() {
 }
 
 echo "6. Roles"
-# API and worker connect to Cloud SQL
-for sa in "${API_SA}" "${WORKER_SA}"; do
+# API, worker and migrations connect to Cloud SQL
+for sa in "${API_SA}" "${WORKER_SA}" "${MIGRATE_SA}"; do
     retry gcloud projects add-iam-policy-binding "${PROJECT_ID}" \
         --member="serviceAccount:${sa}" \
         --role=roles/cloudsql.client \
         --condition=None
 done
-# Each secret only for the accounts that use it, not every secret for everyone
+# Each secret only for the accounts that use it, not every secret for everyone.
+# The postgres URL and the app user's password: only the migrations.
+for secret in "${SECRET_DATABASE_URL}" "${SECRET_APP_DB_PASSWORD}"; do
+    retry gcloud secrets add-iam-policy-binding "${secret}" \
+        --member="serviceAccount:${MIGRATE_SA}" \
+        --role=roles/secretmanager.secretAccessor
+done
+# The app user's URL: the site (and the seed) and the worker. Their old access
+# to the postgres URL is taken away at the end of deploy.sh, once no running
+# revision reads it any more.
 for sa in "${API_SA}" "${WORKER_SA}"; do
-    retry gcloud secrets add-iam-policy-binding "${SECRET_DATABASE_URL}" \
+    retry gcloud secrets add-iam-policy-binding "${SECRET_DATABASE_URL_APP}" \
         --member="serviceAccount:${sa}" \
         --role=roles/secretmanager.secretAccessor
 done
