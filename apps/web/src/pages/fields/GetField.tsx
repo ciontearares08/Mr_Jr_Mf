@@ -1,14 +1,17 @@
-import { useEffect, useState } from "react";
-import { CircleAlert } from "lucide-react";
-import { Alert, AlertTitle } from "@/components/ui/alert";
-import { Spinner } from "@/components/ui/spinner";
-import type { Overview } from "@/services/fieldData";
-import { getOverview } from "@/services/fieldData";
+import { useParams } from "react-router-dom";
+import { useFieldResults } from "@/hooks/useFieldResults";
+import { getOverviewPage } from "@/services/fieldData";
 import CurrentStageCard from "@/components/overview/CurrentStageCard";
 import UpcomingStagesCard from "@/components/overview/UpcomingStagesCard";
 import YieldCard from "@/components/overview/YieldCard";
 import RatingsCard from "@/components/overview/RatingsCard";
 import AlertList from "@/components/overview/AlertList";
+import SeasonCharts from "@/components/overview/SeasonCharts";
+import {
+  PendingJobNote,
+  ReloadErrorNote,
+  ResultsPlaceholder,
+} from "@/components/overview/ResultsStatus";
 
 function formatDate(date: string): string {
   return new Date(`${date}T00:00:00`).toLocaleDateString("en-GB", {
@@ -19,63 +22,20 @@ function formatDate(date: string): string {
 }
 
 export default function GetField() {
-  const [overview, setOverview] = useState<Overview | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
+  const { id } = useParams();
+  const result = useFieldResults(id, getOverviewPage);
 
-  useEffect(() => {
-    let cancelled = false;
-
-    async function fetchOverview() {
-      try {
-        const data = await getOverview();
-        if (!cancelled) setOverview(data);
-      } catch (err) {
-        if (!cancelled) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : "Failed to fetch field overview",
-          );
-        }
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }
-
-    fetchOverview();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  if (loading) {
+  if (result.status !== "ready") {
     return (
-      <div className="flex min-h-50 items-center justify-center">
-        <Spinner className="size-8 text-primary" />
-      </div>
+      <section className="space-y-6">
+        <h1 className="text-3xl font-bold text-primary">Field Overview</h1>
+        <ResultsPlaceholder result={result} what="field overview" />
+      </section>
     );
   }
+  const { overview, details } = result.data;
 
-  if (error) {
-    return (
-      <Alert variant="destructive">
-        <CircleAlert />
-        <AlertTitle>Error loading field overview: {error}</AlertTitle>
-      </Alert>
-    );
-  }
-
-  if (!overview) {
-    return (
-      <Alert>
-        <CircleAlert />
-        <AlertTitle>No field overview data available.</AlertTitle>
-      </Alert>
-    );
-  }
-
-    return (
+  return (
     <section className="space-y-6">
       <div>
         <h1 className="text-3xl font-bold text-primary">Field Overview</h1>
@@ -91,6 +51,10 @@ export default function GetField() {
         </p>
       </div>
 
+      <ReloadErrorNote message={result.reloadError} />
+
+      <PendingJobNote job={overview.pending_job} />
+
       <AlertList alerts={overview.alerts.items} />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -105,6 +69,8 @@ export default function GetField() {
 
         <RatingsCard metrics={overview.metrics} />
       </div>
+
+      <SeasonCharts details={details} />
     </section>
   );
 }

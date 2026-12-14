@@ -1,5 +1,6 @@
 import type { components } from "@/shared/api-types";
-import { API_URL } from "./config";
+import { apiFetch, errorDetail } from "./auth";
+import { ApiError } from "./fields";
 
 // Generated from the API, run `make api-types` after a backend schema change
 type Schemas = components["schemas"];
@@ -7,28 +8,65 @@ export type Overview = Schemas["Overview"];
 export type Timeline = Schemas["Timeline"];
 export type TimelineStage = Schemas["TimelineStage"];
 export type TimelineDetails = Schemas["TimelineDetails"];
+export type TimelineDay = Schemas["TimelineDay"];
 export type FloatRange = Schemas["FloatRange"];
 export type DateRange = Schemas["DateRange"];
 export type Rating = Schemas["Rating"];
+export type PendingJob = Schemas["PendingJob"];
+export type JobSummary = Schemas["JobSummary"];
 
+/* An answer that is not 2xx throws ApiError with the API's own message, so a
+  page can tell a 409 (no finished job yet) from a real error. */
 async function getJson<T>(path: string): Promise<T> {
-  const response = await fetch(`${API_URL}${path}`);
+  const response = await apiFetch(path);
   if (!response.ok) {
-    throw new Error(`HTTP error! Status: ${response.status}`);
+    const message =
+      response.status === 401
+        ? "You are logged out. Log in again."
+        : await errorDetail(response);
+    throw new ApiError(message, response.status);
   }
   return response.json() as Promise<T>;
 }
 
-// Stub endpoints until S4-01/S4-02, then only these paths change to /fields/{id}/...
-export function getOverview(): Promise<Overview> {
-  return getJson<Overview>("/stub/overview");
+function fieldPath(fieldId: string): string {
+  return `/fields/${encodeURIComponent(fieldId)}`;
 }
 
-export function getTimeline(): Promise<Timeline> {
-  return getJson<Timeline>("/stub/timeline");
+/* The overview from the field's newest finished job. 409 when the field has
+  no finished job yet; the message says how its newest run is doing. */
+export function getOverview(fieldId: string): Promise<Overview> {
+  return getJson<Overview>(`${fieldPath(fieldId)}/overview`);
 }
 
-// Daily rows for the detailed table, fetch only when the table is opened
-export function getTimelineDetails(): Promise<TimelineDetails> {
-  return getJson<TimelineDetails>("/stub/timeline/details");
+// The stage dates from the field's newest finished job, 409 as above
+export function getTimeline(fieldId: string): Promise<Timeline> {
+  return getJson<Timeline>(`${fieldPath(fieldId)}/timeline`);
+}
+
+// One row per day of the season, for the charts, 409 as above
+export function getTimelineDetails(fieldId: string): Promise<TimelineDetails> {
+  return getJson<TimelineDetails>(`${fieldPath(fieldId)}/timeline/details`);
+}
+
+// The field's last 20 jobs, newest first
+export function getFieldRuns(fieldId: string): Promise<JobSummary[]> {
+  return getJson<JobSummary[]>(`${fieldPath(fieldId)}/runs`);
+}
+
+/* The overview page's data: the overview and the daily values for its
+  charts, loaded and reloaded together. pending_job is the overview's, so
+  useFieldResults can follow it. */
+export type OverviewPage = {
+  overview: Overview;
+  details: TimelineDetails;
+  pending_job: PendingJob | null;
+};
+
+export async function getOverviewPage(fieldId: string): Promise<OverviewPage> {
+  const [overview, details] = await Promise.all([
+    getOverview(fieldId),
+    getTimelineDetails(fieldId),
+  ]);
+  return { overview, details, pending_job: overview.pending_job ?? null };
 }
