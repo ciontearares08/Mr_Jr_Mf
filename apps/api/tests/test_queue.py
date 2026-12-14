@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from api.db.models.field import Field
 from api.db.models.simulation import RunStatus, SimulationDaily, SimulationRun
 from api.jobs.queue import queue_job
+from api.weather.ensemble import ENSEMBLE_SEASONS
 
 SEASONS = ["2015/16", "2016/17", "2017/18"]
 INPUTS = {"demo_date": dt.date(2026, 3, 15), "sowing_date": dt.date(2025, 10, 1)}
@@ -117,9 +118,10 @@ def test_a_job_that_is_not_finished_yet_is_not_queued_again(
     assert len(runs_of_field(db, field_id)) == len(SEASONS)
 
 
-def test_a_job_with_a_failed_run_is_not_reused_while_its_other_runs_run(
+def test_a_job_that_can_no_longer_be_done_is_not_reused_while_it_runs(
     db: Session, field_id: int
 ) -> None:
+    # 1 of 3 runs failed: 33%, so at most 67% can be done, less than 80%
     first_job_id = queue_job(db, field_id, SEASONS, INPUTS)
     runs = runs_of_field(db, field_id)
     set_status(runs[0], RunStatus.failed)
@@ -129,6 +131,25 @@ def test_a_job_with_a_failed_run_is_not_reused_while_its_other_runs_run(
     job_id = queue_job(db, field_id, SEASONS, INPUTS)
 
     assert job_id != first_job_id
+
+
+@pytest.mark.parametrize(
+    "other_status", [RunStatus.running, RunStatus.done], ids=["running", "done"]
+)
+def test_a_job_with_one_failed_run_of_ten_is_reused(
+    db: Session, field_id: int, other_status: RunStatus
+) -> None:
+    # 1 of 10 failed: the job is done, or can still be done (S5-31)
+    seasons = list(ENSEMBLE_SEASONS)
+    first_job_id = queue_job(db, field_id, seasons, INPUTS)
+    runs = runs_of_field(db, field_id)
+    for run in runs:
+        set_status(run, RunStatus.done)
+    set_status(runs[0], RunStatus.failed)
+    set_status(runs[1], other_status)
+    db.flush()
+
+    assert queue_job(db, field_id, seasons, INPUTS) == first_job_id
 
 
 def test_new_inputs_or_seasons_queue_a_new_job(db: Session, field_id: int) -> None:

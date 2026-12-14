@@ -4,6 +4,8 @@
 #
 # Run setup.sh once first. Then run this from the repo root for every deploy:
 #   bash deploy/gcp/deploy.sh
+# Google sign-in is on when google-login.sh has stored its secrets.
+# GOOGLE_SIGN_IN=off bash deploy/gcp/deploy.sh deploys without it.
 #
 # The images are built by Cloud Build, so nothing is built or pushed from your
 # machine. Each deploy tags the images with the current git commit.
@@ -38,18 +40,37 @@ gcloud builds submit . \
 
 echo "2. Migrating the database"
 # Migrations run here as a job, not when the API starts: two API instances
-# that start at the same time would race.
+# that start at the same time would race. They are the only part that
+# connects as postgres, because they change the tables.
 gcloud run jobs deploy "${MIGRATE_JOB}" \
     --image="${API_IMAGE}" \
     --region="${REGION}" \
-    --service-account="${API_SA}" \
+    --service-account="${MIGRATE_SA}" \
     --set-cloudsql-instances="${SQL_CONNECTION}" \
     --set-secrets="DATABASE_URL=${SECRET_DATABASE_URL}:latest" \
+    --set-env-vars="DB_POOL_SIZE=1,DB_MAX_OVERFLOW=0" \
     --command=alembic \
     --args=upgrade,head \
     --max-retries=0 \
     --task-timeout=10m
 gcloud run jobs execute "${MIGRATE_JOB}" --region="${REGION}" --wait
+
+echo "2b. The app's database user ${APP_DB_USER}"
+# Creates or updates the user that the site, the worker and the seed connect
+# as, with only the rights to read and write rows. Runs after the migrations,
+# so the rights also cover tables a migration just created.
+gcloud run jobs deploy "${DB_USER_JOB}" \
+    --image="${API_IMAGE}" \
+    --region="${REGION}" \
+    --service-account="${MIGRATE_SA}" \
+    --set-cloudsql-instances="${SQL_CONNECTION}" \
+    --set-secrets="DATABASE_URL=${SECRET_DATABASE_URL}:latest,APP_DB_PASSWORD=${SECRET_APP_DB_PASSWORD}:latest" \
+    --set-env-vars="APP_DB_USER=${APP_DB_USER},DB_POOL_SIZE=1,DB_MAX_OVERFLOW=0" \
+    --command=python \
+    --args=-m,api.db.app_user \
+    --max-retries=0 \
+    --task-timeout=5m
+gcloud run jobs execute "${DB_USER_JOB}" --region="${REGION}" --wait
 
 echo "3. Sim service (private: only the worker may call it)"
 # 2 CPUs and 2 GiB, as measured in S3-05. APSIM's own limit is 300 s per run
@@ -82,19 +103,53 @@ echo "4. The site: the web app, and the API under /api"
 # Cloud SQL's smallest machine allows about 25 connections, and Cloud SQL keeps
 # a few of them for itself. The pool sizes keep every process together below
 # that: 2 API instances with 4 + 2 each (12), the worker with 2 + 1 (3), the
-# demo seed with 2 + 1 (3), and the migrations with 1. That is 19. Raise
+# demo seed with 2 + 1 (3), and the migrations and the user job with 1 each
+# (they never run at the same time). That is 19. Raise
 # SQL_TIER before you raise --max-instances or a pool size.
 # CORS_ORIGINS is empty: the page and the API are on the same site, so no
 # other site may call the API with the user's cookie.
 # REFRESH_COOKIE_PATH: the browser calls the auth routes at /api/auth.
+site_secrets="DATABASE_URL=${SECRET_DATABASE_URL_APP}:latest,JWT_SECRET_KEY=${SECRET_JWT}:latest"
+site_env="CORS_ORIGINS=,REFRESH_COOKIE_PATH=/api/auth,DB_POOL_SIZE=4,DB_MAX_OVERFLOW=2"
+# The site's own address, for the links that bring the browser back to it. It
+# only exists after the first deploy.
+SITE_URL="$(gcloud run services describe "${API_SERVICE}" --region="${REGION}" \
+    --format='value(status.url)' 2>/dev/null || true)"
+if [[ -n "${SITE_URL}" ]]; then
+    site_env="${site_env},APP_URL=${SITE_URL}"
+fi
+# Google sign-in, once google-login.sh has stored its secrets.
+# GOOGLE_SIGN_IN=off deploys without it, so the secrets can then be deleted
+# without breaking the running revision, which still reads them.
+google_secrets=0
+for secret in "${SECRET_GOOGLE_CLIENT_ID}" "${SECRET_GOOGLE_CLIENT_SECRET}" "${SECRET_SESSION}"; do
+    if gcloud secrets describe "${secret}" >/dev/null 2>&1; then
+        google_secrets=$((google_secrets + 1))
+    fi
+done
+if [[ "${GOOGLE_SIGN_IN:-on}" == "off" ]]; then
+    echo "   Google sign-in off (GOOGLE_SIGN_IN=off)"
+elif [[ ${google_secrets} -eq 3 && -n "${SITE_URL}" ]]; then
+    echo "   Google sign-in on, back to ${SITE_URL}"
+    site_secrets="${site_secrets},GOOGLE_CLIENT_ID=${SECRET_GOOGLE_CLIENT_ID}:latest,GOOGLE_CLIENT_SECRET=${SECRET_GOOGLE_CLIENT_SECRET}:latest,SESSION_SECRET_KEY=${SECRET_SESSION}:latest"
+    site_env="${site_env},GOOGLE_REDIRECT_URI=${SITE_URL}/api/auth/google/callback"
+elif [[ ${google_secrets} -eq 3 ]]; then
+    # The site was deleted: it gets its address in this deploy
+    echo "   Warning: Google sign-in stays off until the next deploy, once the site exists" >&2
+elif [[ ${google_secrets} -gt 0 ]]; then
+    # The API would refuse to start with only some of the settings
+    echo "   Warning: Google sign-in stays off, a secret is missing. Run: bash deploy/gcp/google-login.sh" >&2
+else
+    echo "   Google sign-in off (run google-login.sh to turn it on)"
+fi
 gcloud run deploy "${API_SERVICE}" \
     --image="${API_IMAGE}" \
     --region="${REGION}" \
     --service-account="${API_SA}" \
     --allow-unauthenticated \
     --set-cloudsql-instances="${SQL_CONNECTION}" \
-    --set-secrets="DATABASE_URL=${SECRET_DATABASE_URL}:latest,JWT_SECRET_KEY=${SECRET_JWT}:latest" \
-    --set-env-vars="CORS_ORIGINS=,REFRESH_COOKIE_PATH=/api/auth,DB_POOL_SIZE=4,DB_MAX_OVERFLOW=2" \
+    --set-secrets="${site_secrets}" \
+    --set-env-vars="${site_env}" \
     --memory=512Mi \
     --min-instances=0 \
     --max-instances=2
@@ -107,11 +162,28 @@ gcloud run worker-pools deploy "${WORKER_POOL}" \
     --region="${REGION}" \
     --service-account="${WORKER_SA}" \
     --set-cloudsql-instances="${SQL_CONNECTION}" \
-    --set-secrets="DATABASE_URL=${SECRET_DATABASE_URL}:latest" \
+    --set-secrets="DATABASE_URL=${SECRET_DATABASE_URL_APP}:latest" \
     --set-env-vars="SIM_URL=${SIM_URL},SIM_ID_TOKEN=true,DB_POOL_SIZE=2,DB_MAX_OVERFLOW=1" \
     --command=python \
     --args=-m,api.jobs.worker \
     --instances=1
+
+echo "6. Only the migrations may read the postgres URL"
+# Before follow-up 11 the site and the worker read database-url. Taken away
+# only now, after their new revisions use database-url-app: a cold start of
+# an old revision still needs it. Removes a binding only if it is there, and
+# any error stops the deploy, so the access is never left in place unseen.
+for sa in "${API_SA}" "${WORKER_SA}"; do
+    has_access="$(gcloud secrets get-iam-policy "${SECRET_DATABASE_URL}" \
+        --flatten="bindings[].members" \
+        --filter="bindings.role=roles/secretmanager.secretAccessor AND bindings.members=serviceAccount:${sa}" \
+        --format="value(bindings.members)")"
+    if [[ -n "${has_access}" ]]; then
+        gcloud secrets remove-iam-policy-binding "${SECRET_DATABASE_URL}" \
+            --member="serviceAccount:${sa}" \
+            --role=roles/secretmanager.secretAccessor >/dev/null
+    fi
+done
 
 echo
 echo "Deployed ${TAG}"

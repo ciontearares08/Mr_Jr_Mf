@@ -21,10 +21,18 @@ field without weather, fail the job at once.
 Weather: before a job runs, the worker downloads the days the field's cell is
 missing (S4-32). It does this here and not in POST /fields, because a new cell
 needs about 11 years from DMI, and a DMI outage must not stop a field from being
-created. Each season is the stored DMI weather of that season's dates, 1
-September to 31 August. That is the observed 2025/26 season for a one-run job.
-The ensemble weather (observed weather up to the demo date, then a past season)
-replaces season_weather in S5-31.
+created.
+
+Ensemble (S5-31): a job has one run per past season. Each member gets the
+observed 2025/26 weather up to the job's demo date, then the same days of its
+past season (api.weather.ensemble.build_ensemble). All members go to the sim in
+one request, and the sim runs them in one APSIM process, one ensemble at a time
+(S3-05). A failed member fails only its own run. The job is done when enough
+runs worked (api.jobs.status.MIN_DONE_PERCENT).
+
+Older jobs have one run with the season "2025/26". That run gets the stored
+weather of the observed season (season_weather), so a job that was queued
+before this change still runs.
 """
 
 import datetime as dt
@@ -43,7 +51,9 @@ from sqlalchemy.orm import Session
 
 from api.db.models.field import Field
 from api.db.models.simulation import RunStatus, SimulationDaily, SimulationRun
+from api.jobs.status import demo_date_of
 from api.weather.dmi import NoWeatherData
+from api.weather.ensemble import OBSERVED_SEASON, MetRow, build_ensemble
 from api.weather.stations import DMI_ERRORS, wind_station_or_none
 from api.weather.store import (
     MET_COLUMNS,
@@ -91,7 +101,9 @@ RETRY_MAX_WAIT_SECONDS = 120
 TEMPORARY_STATUSES = {429, 502, 503}
 # How many of the oldest queued jobs a worker tries before it gives up
 CANDIDATE_JOBS = 10
-# The last day of weather a job needs: the end of the replayed 2025/26 season
+# The last day of weather a job needs: the end of the replayed 2025/26 season.
+# fetch_missing loads everything from HISTORY_START, so the past seasons of the
+# ensemble are loaded too.
 WEATHER_UNTIL = dt.date(2026, 8, 31)
 # Errors are stored in the run, so keep them short enough to read on a page
 MAX_ERROR_LENGTH = 1000
@@ -390,13 +402,62 @@ def simulate_request(db: Session, runs: Sequence[SimulationRun]) -> dict[str, An
         "latitude": round(point.y, 6),
         "longitude": round(point.x, 6),
         "soil_profile": field.soil_profile,
-        "members": [
-            {"season": run.season, "met": season_weather(db, field.cell_id, run.season)}
-            for run in runs
-        ],
+        "members": members(db, field.cell_id, runs),
     }
     body.update(sowing(runs[0].inputs or {}, field))
     return body
+
+
+def members(
+    db: Session, cell_id: str, runs: Sequence[SimulationRun]
+) -> list[dict[str, Any]]:
+    """Return the members of the sim request: the weather of each run's season.
+
+    A past season gets the ensemble weather for the job's demo date. The
+    observed season (older one-run jobs) gets its stored weather.
+    """
+    weather: dict[str, list[dict[str, Any]]] = {}
+    past = [run.season for run in runs if run.season != OBSERVED_SEASON]
+    if past:
+        weather.update(ensemble_weather(db, cell_id, demo_date_of(runs), past))
+    for run in runs:
+        if run.season == OBSERVED_SEASON:
+            weather[run.season] = season_weather(db, cell_id, run.season)
+    return [{"season": run.season, "met": weather[run.season]} for run in runs]
+
+
+def ensemble_weather(
+    db: Session, cell_id: str, demo_date: dt.date | None, seasons: Sequence[str]
+) -> dict[str, list[dict[str, Any]]]:
+    """Return the sim's weather rows of each member, by past season.
+
+    Raises JobError when the job has no demo date, when build_ensemble refuses
+    the demo date or a season, and when no weather is stored at all. A gap in
+    one member is left to the sim: it fills a single day and fails only that
+    member for a longer gap.
+    """
+    if demo_date is None:
+        raise JobError("The job has no demo date, so it has no ensemble weather.")
+    try:
+        ensemble = build_ensemble(db, cell_id, demo_date, seasons)
+    except ValueError as error:
+        raise JobError(f"Could not build the ensemble weather: {error}") from error
+    if not any(has_values(row) for rows in ensemble.values() for row in rows):
+        raise JobError(
+            f"No weather is stored for {cell_id} for the {OBSERVED_SEASON} season "
+            "or the past seasons. Load it with api.weather.store.fetch_missing."
+        )
+    return {
+        season: [
+            {"date": row["date"].isoformat(), **{c: row[c] for c in MET_COLUMNS}}
+            for row in rows
+        ]
+        for season, rows in ensemble.items()
+    }
+
+
+def has_values(row: MetRow) -> bool:
+    return any(row[column] is not None for column in MET_COLUMNS)
 
 
 def load_job_weather(

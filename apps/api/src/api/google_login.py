@@ -13,14 +13,17 @@ session cookie (Starlette's SessionMiddleware, added in main.py).
 import os
 import secrets
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 from authlib.integrations.starlette_client import OAuth
 from email_validator import EmailNotValidError
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from api.db.models.auth_session import AuthSession
 from api.db.models.oauth_account import OAuthAccount
 from api.db.models.user import User
 from api.schemas.user import normalize_email
@@ -39,6 +42,11 @@ if GOOGLE_ENABLED:
     # https://<site>/api/auth/google/callback on the cloud and
     # http://localhost:8000/auth/google/callback locally
     GOOGLE_REDIRECT_URI = os.environ["GOOGLE_REDIRECT_URI"]
+    if not GOOGLE_REDIRECT_URI.endswith("/auth/google/callback"):
+        raise RuntimeError(
+            "GOOGLE_REDIRECT_URI must end in /auth/google/callback, "
+            f"not {GOOGLE_REDIRECT_URI!r}"
+        )
     # Where the browser goes after the callback: the web app's address,
     # without a trailing slash (http://localhost:5173 locally)
     APP_URL = os.environ["APP_URL"].rstrip("/")
@@ -51,6 +59,22 @@ else:
     APP_URL = ""
     # Nothing is stored in the session without Google, so any key will do
     SESSION_SECRET_KEY = secrets.token_hex(32)
+
+
+def on_callback_address(netloc: str) -> bool:
+    """True when the request came to the address that Google sends back to.
+
+    A Cloud Run service answers on two addresses, but Google only sends the
+    browser back to the one in GOOGLE_REDIRECT_URI. The sign-in cookie is only
+    sent back to the address that set it, so a sign-in must start there too.
+    """
+    return netloc.lower() == urlsplit(GOOGLE_REDIRECT_URI).netloc.lower()
+
+
+def login_uri() -> str:
+    """The login route on the address of GOOGLE_REDIRECT_URI."""
+    return GOOGLE_REDIRECT_URI.removesuffix("/callback") + "/login"
+
 
 # The session cookie only lives for one sign-in
 SESSION_MAX_AGE_SECONDS = 10 * 60
@@ -83,8 +107,11 @@ def user_for_google(claims: Mapping[str, Any], db: Session) -> User:
 
     1. A Google account seen before: its user, found by Google's "sub".
     2. Otherwise a user with the same email (who signed up with a password):
-       the Google account is linked to them.
+       the Google account is linked to them. If they never confirmed the
+       address, they lose the password and their sessions first.
     3. Otherwise a new user without a password.
+
+    Google has checked the address, so the user counts as confirmed (S9-04).
 
     Only an email that Google has verified is trusted. Otherwise anyone could
     make a Google account with someone else's email and take over their user.
@@ -103,10 +130,27 @@ def user_for_google(claims: Mapping[str, Any], db: Session) -> User:
     if user is not None:
         return user
 
+    now = datetime.now(UTC)
     user = db.scalar(select(User).where(User.email == email))
     if user is None:
-        user = User(email=email, password_hash=None)
+        user = User(email=email, password_hash=None, email_verified_at=now)
         db.add(user)
+    elif user.email_verified_at is None:
+        # Someone registered this address with a password but never confirmed
+        # it (S9-04). The Google user owns the address, so it may be someone
+        # else's account made in their name. Take the account away from
+        # whoever knows the password: remove the password and end every
+        # session, then link. Linking without this would let the person who
+        # registered keep reading everything the Google user adds.
+        # A real owner who never opened the link also loses the password this
+        # way. They still sign in with Google.
+        user.password_hash = None
+        db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
+        # Also any Google link, so nobody else keeps a way in
+        db.execute(delete(OAuthAccount).where(OAuthAccount.user_id == user.id))
+        user.email_verified_at = now
+    # A confirmed password user proved they own the address, the same one that
+    # Google checked, so linking gives nobody new access
     db.add(OAuthAccount(user=user, provider=GOOGLE, subject=subject))
     try:
         db.commit()

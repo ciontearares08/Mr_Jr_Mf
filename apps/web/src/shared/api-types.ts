@@ -50,10 +50,12 @@ export interface paths {
         get: operations["read_field_fields__field_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Field */
+        delete: operations["delete_field_fields__field_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Update Field */
+        patch: operations["update_field_fields__field_id__patch"];
         trace?: never;
     };
     "/fields/{field_id}/overview": {
@@ -187,6 +189,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/verify-email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify Email
+         * @description Confirm the address with the token from the link in the email.
+         *
+         *     The link opens the web app's /email-verified page, and its Confirm button
+         *     calls this. Not a GET on the link itself, because mail scanners open links
+         *     on their own and would confirm an address that nobody checked. Needs no
+         *     sign-in, because the token proves that the user got the email.
+         */
+        post: operations["verify_email_auth_verify_email_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/verify-email/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resend Verification Email */
+        post: operations["resend_verification_email_auth_verify_email_resend_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/token": {
         parameters: {
             query?: never;
@@ -270,23 +314,6 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
-        trace?: never;
-    };
-    "/auth/email": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** Change Email */
-        patch: operations["change_email_auth_email_patch"];
         trace?: never;
     };
     "/auth/password": {
@@ -386,9 +413,60 @@ export interface paths {
         };
         /** Read Demo Date */
         get: operations["read_demo_date_settings_demo_date_get"];
-        put?: never;
+        /**
+         * Move Demo Date
+         * @description Move the demo date and queue a new job for every field. Presenter only.
+         *
+         *     The date must be in the replayed season, 1 September 2025 to 31 August
+         *     2026. Every field gets the job of its inputs on the new date. When a field
+         *     already has a queued, running or done job for those inputs, for example
+         *     after the date moves back, that job is reused (see api.jobs.queue).
+         *
+         *     The route does not download weather. The worker loads the missing days of
+         *     each field before its job (S4-32), so a DMI outage cannot stop the move.
+         */
+        put: operations["move_demo_date_settings_demo_date_put"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fields/{field_id}/join-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Join Code
+         * @description Make a new join code. The old code of the field stops working.
+         */
+        post: operations["create_join_code_fields__field_id__join_code_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fields/{field_id}/allowed-emails": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Allowed Emails */
+        get: operations["list_allowed_emails_fields__field_id__allowed_emails_get"];
+        put?: never;
+        /** Add Allowed Email */
+        post: operations["add_allowed_email_fields__field_id__allowed_emails_post"];
+        /** Remove Allowed Email */
+        delete: operations["remove_allowed_email_fields__field_id__allowed_emails_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -445,6 +523,20 @@ export interface components {
              * @description Open alerts, most severe first
              */
             items: components["schemas"]["Alert"][];
+        };
+        /** AllowedEmailCreate */
+        AllowedEmailCreate: {
+            /** Email */
+            email: string;
+            role: components["schemas"]["FieldRole"];
+        };
+        /** AllowedEmailRead */
+        AllowedEmailRead: {
+            /** Email */
+            email: string;
+            role: components["schemas"]["FieldRole"];
+            /** Used At */
+            used_at: string | null;
         };
         /**
          * AuthProviders
@@ -504,12 +596,18 @@ export interface components {
              */
             max: string;
         };
-        /** EmailChange */
-        EmailChange: {
+        /** DemoDateUpdate */
+        DemoDateUpdate: {
+            /**
+             * Demo Date
+             * Format: date
+             */
+            demo_date: string;
+        };
+        /** EmailInput */
+        EmailInput: {
             /** Email */
             email: string;
-            /** Current Password */
-            current_password: string;
         };
         /** FieldCreate */
         FieldCreate: {
@@ -592,6 +690,21 @@ export interface components {
          * @enum {string}
          */
         FieldRole: "owner" | "viewer";
+        /** FieldUpdate */
+        FieldUpdate: {
+            /**
+             * Name
+             * @description The name of the field
+             */
+            name?: string | null;
+            /**
+             * Sowing Date
+             * @description The day the farmer sows. Leave out with a window
+             */
+            sowing_date?: string | null;
+            /** @description Let APSIM pick the day. Leave out with a date */
+            sowing_window?: components["schemas"]["SowingWindow"] | null;
+        };
         /**
          * FloatRange
          * @description Spread of a value across the ensemble runs.
@@ -654,7 +767,7 @@ export interface components {
             id: string;
             /** Field Id */
             field_id: number;
-            /** @description running while any run is running, queued while any run waits, done when every run is done, otherwise failed */
+            /** @description running while any run is running, queued while any run waits, done when at least 80% of the runs are done, otherwise failed */
             status: components["schemas"]["JobStatus"];
             /**
              * Error
@@ -695,7 +808,7 @@ export interface components {
             demo_date: string | null;
             /**
              * N Runs
-             * @description How many weather seasons the job runs
+             * @description How many weather seasons the job runs, one run per season
              */
             n_runs: number;
             /**
@@ -710,6 +823,18 @@ export interface components {
             created_at: string;
             /** Finished At */
             finished_at: string | null;
+        };
+        /** JoinCodeRead */
+        JoinCodeRead: {
+            /** Code */
+            code: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Expires At */
+            expires_at: string | null;
         };
         /** Metric */
         Metric: {
@@ -1106,12 +1231,19 @@ export interface components {
             /** Email */
             email: string;
             /**
+             * Is Presenter
+             * @description Only a presenter can move the demo date (PUT /settings/demo-date)
+             */
+            is_presenter: boolean;
+            /**
              * Created At
              * Format: date-time
              */
             created_at: string;
             /** Has Password */
             has_password: boolean;
+            /** Email Verified */
+            email_verified: boolean;
         };
         /** ValidationError */
         ValidationError: {
@@ -1125,6 +1257,19 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** VerifyEmailRequest */
+        VerifyEmailRequest: {
+            /** Token */
+            token: string;
+        };
+        /** VerifyEmailResult */
+        VerifyEmailResult: {
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "ok" | "expired" | "invalid";
         };
         /** WeakestArea */
         WeakestArea: {
@@ -1269,6 +1414,70 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FieldRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_field_fields__field_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                field_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_field_fields__field_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                field_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FieldUpdate"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -1509,6 +1718,57 @@ export interface operations {
             };
         };
     };
+    verify_email_auth_verify_email_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyEmailRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerifyEmailResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resend_verification_email_auth_verify_email_resend_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     login_auth_token_post: {
         parameters: {
             query?: never;
@@ -1653,39 +1913,6 @@ export interface operations {
             };
         };
     };
-    change_email_auth_email_patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EmailChange"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UserRead"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     change_password_auth_password_patch: {
         parameters: {
             query?: never;
@@ -1813,6 +2040,174 @@ export interface operations {
                 };
                 content: {
                     "application/json": string;
+                };
+            };
+        };
+    };
+    move_demo_date_settings_demo_date_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DemoDateUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
+            };
+            /** @description The user is not a presenter */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The date is not in the replayed season */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_join_code_fields__field_id__join_code_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                field_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JoinCodeRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_allowed_emails_fields__field_id__allowed_emails_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                field_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AllowedEmailRead"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_allowed_email_fields__field_id__allowed_emails_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                field_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AllowedEmailCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AllowedEmailRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_allowed_email_fields__field_id__allowed_emails_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                field_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

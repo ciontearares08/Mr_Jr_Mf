@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { logout } from "@/services/auth";
+import DemoClock from "./DemoClock";
 import ThemeToggle from "./ThemeToggle";
 
 export default function Navbar() {
@@ -32,7 +33,11 @@ export default function Navbar() {
           Smart Agriculture
         </Link>
 
-        <div className="flex gap-2">
+        <div className="flex items-center gap-2">
+          {user.status === "signed_in" && (
+            <DemoClock isPresenter={user.isPresenter === true} />
+          )}
+
           {/* buttonVariants() gives a normal link the same look as a <Button> */}
           <Link to="/fieldmap" className={buttonVariants({ variant: "ghost" })}>
             Field Map

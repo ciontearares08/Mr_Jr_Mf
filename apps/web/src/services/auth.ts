@@ -3,6 +3,7 @@ import { API_URL } from "./config";
 
 type Token = components["schemas"]["Token"];
 type AuthProviders = components["schemas"]["AuthProviders"];
+type VerifyEmailResult = components["schemas"]["VerifyEmailResult"];
 
 /*
 The sign-in state of this browser tab, in one place.
@@ -265,4 +266,47 @@ export async function apiFetch(
     return response;
   }
   return send(path, init, token);
+}
+
+export type ResendResult = "sent" | "already_confirmed" | "too_many" | "failed";
+
+/**
+ * Ask for a new confirmation email (POST /auth/verify-email/resend, S9-04).
+ * The API allows 3 per user per hour and answers 409 when the address is
+ * already confirmed, for example in another tab.
+ */
+export async function resendVerificationEmail(): Promise<ResendResult> {
+  try {
+    const response = await apiFetch("/auth/verify-email/resend", {
+      method: "POST",
+    });
+    if (response.ok) return "sent";
+    if (response.status === 409) return "already_confirmed";
+    if (response.status === 429) return "too_many";
+    return "failed";
+  } catch {
+    return "failed";
+  }
+}
+
+export type ConfirmResult = "ok" | "expired" | "invalid" | "failed";
+
+/**
+ * Confirm the email address with the token from the link in the email
+ * (POST /auth/verify-email, S9-04). Needs no sign-in: the token proves that
+ * the user got the email. "failed" when the API cannot be reached.
+ */
+export async function confirmEmail(token: string): Promise<ConfirmResult> {
+  try {
+    const response = await fetch(`${API_URL}/auth/verify-email`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token }),
+    });
+    if (!response.ok) return "failed";
+    const body = (await response.json()) as VerifyEmailResult;
+    return body.result;
+  } catch {
+    return "failed";
+  }
 }

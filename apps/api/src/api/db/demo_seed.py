@@ -19,7 +19,7 @@ by its name and owner. It only changes a password when the environment holds a
 new one, and it only queues a job when the field has no job with its current
 inputs. It never deletes anything.
 
-S5-33 adds the presenter role. Until then the presenter is a normal user.
+The presenter is the only demo user who can move the demo date (S5-33).
 """
 
 import datetime as dt
@@ -27,7 +27,7 @@ import os
 import sys
 
 from dotenv import load_dotenv
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from api.db.dev import REPO_ROOT_ENV
@@ -115,6 +115,7 @@ def demo_seed(db: Session) -> None:
         email: upsert_demo_user(db, email, password)
         for email, password in passwords.items()
     }
+    users[PRESENTER_EMAIL].is_presenter = True
     for seed_field in FIELDS:
         field = upsert_field(db, seed_field, users[seed_field.owner_email])
         upsert_member(db, field, users[seed_field.owner_email], FieldRole.owner)
@@ -136,6 +137,10 @@ def upsert_demo_user(db: Session, email: str, password: str) -> User:
         user.password_hash = hash_password(password)
         # Like the change-password route: a new password ends every session
         db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
+    # The demo users have example.com addresses, which cannot get the
+    # confirmation email (S9-04), so they count as confirmed
+    if user.email_verified_at is None:
+        user.email_verified_at = func.now()
     db.flush()
     return user
 
