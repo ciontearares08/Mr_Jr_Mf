@@ -24,10 +24,6 @@ class UserCreate(EmailInput):
     password: Password
 
 
-class EmailChange(EmailInput):
-    current_password: str
-
-
 class PasswordChange(BaseModel):
     current_password: str
     new_password: Password
@@ -38,7 +34,21 @@ class UserRead(BaseModel):
 
     id: UUID
     email: str
+    is_presenter: bool = Field(
+        description="Only a presenter can move the demo date (PUT /settings/demo-date)"
+    )
     created_at: datetime
+    # False for a user who only signs in with Google, so the web app can hide
+    # the forms that ask for the current password
+    has_password: bool
+    # False until the user opened the link in the confirmation email (S9-04)
+    email_verified: bool
+
+
+class AuthProviders(BaseModel):
+    """The other ways to sign in that are on (GET /auth/providers)."""
+
+    google: bool
 
 
 class Token(BaseModel):
@@ -53,3 +63,13 @@ def normalize_email(raw_email: str) -> str:
         check_deliverability=False,
     )
     return result.normalized.casefold()
+
+
+class VerifyEmailRequest(BaseModel):
+    # The token from the link in the confirmation email
+    token: str
+
+
+class VerifyEmailResult(BaseModel):
+    # ok, or why the link did not confirm the address
+    result: Literal["ok", "expired", "invalid"]

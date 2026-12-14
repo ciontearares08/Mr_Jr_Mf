@@ -4,6 +4,8 @@
 #
 # Run setup.sh once first. Then run this from the repo root for every deploy:
 #   bash deploy/gcp/deploy.sh
+# Google sign-in is on when google-login.sh has stored its secrets.
+# GOOGLE_SIGN_IN=off bash deploy/gcp/deploy.sh deploys without it.
 #
 # The images are built by Cloud Build, so nothing is built or pushed from your
 # machine. Each deploy tags the images with the current git commit.
@@ -107,14 +109,47 @@ echo "4. The site: the web app, and the API under /api"
 # CORS_ORIGINS is empty: the page and the API are on the same site, so no
 # other site may call the API with the user's cookie.
 # REFRESH_COOKIE_PATH: the browser calls the auth routes at /api/auth.
+site_secrets="DATABASE_URL=${SECRET_DATABASE_URL_APP}:latest,JWT_SECRET_KEY=${SECRET_JWT}:latest"
+site_env="CORS_ORIGINS=,REFRESH_COOKIE_PATH=/api/auth,DB_POOL_SIZE=4,DB_MAX_OVERFLOW=2"
+# The site's own address, for the links that bring the browser back to it. It
+# only exists after the first deploy.
+SITE_URL="$(gcloud run services describe "${API_SERVICE}" --region="${REGION}" \
+    --format='value(status.url)' 2>/dev/null || true)"
+if [[ -n "${SITE_URL}" ]]; then
+    site_env="${site_env},APP_URL=${SITE_URL}"
+fi
+# Google sign-in, once google-login.sh has stored its secrets.
+# GOOGLE_SIGN_IN=off deploys without it, so the secrets can then be deleted
+# without breaking the running revision, which still reads them.
+google_secrets=0
+for secret in "${SECRET_GOOGLE_CLIENT_ID}" "${SECRET_GOOGLE_CLIENT_SECRET}" "${SECRET_SESSION}"; do
+    if gcloud secrets describe "${secret}" >/dev/null 2>&1; then
+        google_secrets=$((google_secrets + 1))
+    fi
+done
+if [[ "${GOOGLE_SIGN_IN:-on}" == "off" ]]; then
+    echo "   Google sign-in off (GOOGLE_SIGN_IN=off)"
+elif [[ ${google_secrets} -eq 3 && -n "${SITE_URL}" ]]; then
+    echo "   Google sign-in on, back to ${SITE_URL}"
+    site_secrets="${site_secrets},GOOGLE_CLIENT_ID=${SECRET_GOOGLE_CLIENT_ID}:latest,GOOGLE_CLIENT_SECRET=${SECRET_GOOGLE_CLIENT_SECRET}:latest,SESSION_SECRET_KEY=${SECRET_SESSION}:latest"
+    site_env="${site_env},GOOGLE_REDIRECT_URI=${SITE_URL}/api/auth/google/callback"
+elif [[ ${google_secrets} -eq 3 ]]; then
+    # The site was deleted: it gets its address in this deploy
+    echo "   Warning: Google sign-in stays off until the next deploy, once the site exists" >&2
+elif [[ ${google_secrets} -gt 0 ]]; then
+    # The API would refuse to start with only some of the settings
+    echo "   Warning: Google sign-in stays off, a secret is missing. Run: bash deploy/gcp/google-login.sh" >&2
+else
+    echo "   Google sign-in off (run google-login.sh to turn it on)"
+fi
 gcloud run deploy "${API_SERVICE}" \
     --image="${API_IMAGE}" \
     --region="${REGION}" \
     --service-account="${API_SA}" \
     --allow-unauthenticated \
     --set-cloudsql-instances="${SQL_CONNECTION}" \
-    --set-secrets="DATABASE_URL=${SECRET_DATABASE_URL_APP}:latest,JWT_SECRET_KEY=${SECRET_JWT}:latest" \
-    --set-env-vars="CORS_ORIGINS=,REFRESH_COOKIE_PATH=/api/auth,DB_POOL_SIZE=4,DB_MAX_OVERFLOW=2" \
+    --set-secrets="${site_secrets}" \
+    --set-env-vars="${site_env}" \
     --memory=512Mi \
     --min-instances=0 \
     --max-instances=2
