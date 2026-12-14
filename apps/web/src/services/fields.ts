@@ -35,6 +35,19 @@ export async function getDemoDate(): Promise<string> {
   return json<string>(await apiFetch("/settings/demo-date"));
 }
 
+/* Moves the demo date (PUT /settings/demo-date) and returns the new one. Only
+  a presenter can do it (403 for everyone else). The API queues a new job for
+  every field, so send one request per change. */
+export async function setDemoDate(demoDate: string): Promise<string> {
+  return json<string>(
+    await apiFetch("/settings/demo-date", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ demo_date: demoDate }),
+    }),
+  );
+}
+
 // Creates the field and queues its first simulation job
 export async function createField(body: FieldCreate): Promise<FieldCreated> {
   return json<FieldCreated>(
@@ -47,9 +60,7 @@ export async function createField(body: FieldCreate): Promise<FieldCreated> {
 }
 
 export async function getJob(jobId: string): Promise<JobRead> {
-  return json<JobRead>(
-    await apiFetch(`/jobs/${encodeURIComponent(jobId)}`),
-  );
+  return json<JobRead>(await apiFetch(`/jobs/${encodeURIComponent(jobId)}`));
 }
 
 /* Queue the field's job again after it failed. The API returns the job that

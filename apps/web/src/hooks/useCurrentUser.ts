@@ -16,9 +16,11 @@ export type CurrentUser =
   | { status: "signed_out" }
   | {
       status: "signed_in";
-      // Both are null until GET /auth/me answers
+      // All three are null until GET /auth/me answers
       email: string | null;
       emailVerified: boolean | null;
+      // Only a presenter can move the demo date (S5-33)
+      isPresenter: boolean | null;
       // Load GET /auth/me again, for example after the user confirmed the
       // email address in another tab
       reload: () => void;
@@ -125,6 +127,7 @@ export function useCurrentUser(): CurrentUser {
     status: "signed_in",
     email: me?.email ?? null,
     emailVerified: me?.email_verified ?? null,
+    isPresenter: me?.is_presenter ?? null,
     reload,
   };
 }
