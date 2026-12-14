@@ -1,7 +1,7 @@
 """add users.is_presenter
 
 Revision ID: 8b4e1f2a6c93
-Revises: 376f3cf5ddb7
+Revises: e3a8c5f19d27
 Create Date: 2026-12-10 22:45:00.000000
 
 """
@@ -13,7 +13,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "8b4e1f2a6c93"
-down_revision: str | Sequence[str] | None = "376f3cf5ddb7"
+down_revision: str | Sequence[str] | None = "e3a8c5f19d27"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

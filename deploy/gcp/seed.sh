@@ -45,13 +45,14 @@ for secret in "${SECRET_DEMO_PRESENTER}" "${SECRET_DEMO_FARMER}"; do
 done
 
 echo "2. Seed job ${SEED_JOB}"
+# As the app's database user, like the site: the seed only writes rows.
 # JWT_SECRET_KEY too: demo_seed imports api.routers.auth, which reads it on import
 gcloud run jobs deploy "${SEED_JOB}" \
     --image="${API_IMAGE}" \
     --region="${REGION}" \
     --service-account="${API_SA}" \
     --set-cloudsql-instances="${SQL_CONNECTION}" \
-    --set-secrets="DATABASE_URL=${SECRET_DATABASE_URL}:latest,JWT_SECRET_KEY=${SECRET_JWT}:latest,DEMO_PRESENTER_PASSWORD=${SECRET_DEMO_PRESENTER}:latest,DEMO_FARMER_PASSWORD=${SECRET_DEMO_FARMER}:latest" \
+    --set-secrets="DATABASE_URL=${SECRET_DATABASE_URL_APP}:latest,JWT_SECRET_KEY=${SECRET_JWT}:latest,DEMO_PRESENTER_PASSWORD=${SECRET_DEMO_PRESENTER}:latest,DEMO_FARMER_PASSWORD=${SECRET_DEMO_FARMER}:latest" \
     --set-env-vars="DB_POOL_SIZE=2,DB_MAX_OVERFLOW=1" \
     --command=python \
     --args=-m,api.db.demo_seed \
