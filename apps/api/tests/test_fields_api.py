@@ -108,6 +108,7 @@ def test_the_database_rejects_a_date_and_a_window(db: Session, field_id: int) ->
     with pytest.raises(IntegrityError, match="ck_fields_sowing_date_or_window"):
         db.flush()
 
+
 def test_the_owner_can_update_field_name_and_sowing_date(
     client: TestClient, owner: dict[str, str], field_id: int
 ) -> None:
@@ -208,7 +209,11 @@ def test_patch_rejects_geometry_or_extra_fields_with_422(
 
 
 def test_the_owner_can_delete_the_field_and_cascade_members(
-    client: TestClient, db: Session, owner: dict[str, str], field_id: int, sign_up: SignUp
+    client: TestClient,
+    db: Session,
+    owner: dict[str, str],
+    field_id: int,
+    sign_up: SignUp,
 ) -> None:
     _, viewer = sign_up()
     viewer_id = client.get("/auth/me", headers=viewer).json()["id"]
@@ -219,7 +224,10 @@ def test_the_owner_can_delete_the_field_and_cascade_members(
 
     assert response.status_code == 204
     assert db.get(Field, field_id) is None
-    assert db.execute(select(FieldMember).where(FieldMember.field_id == field_id)).all() == []
+    assert (
+        db.execute(select(FieldMember).where(FieldMember.field_id == field_id)).all()
+        == []
+    )
 
 
 def test_a_viewer_cannot_delete_the_field(
