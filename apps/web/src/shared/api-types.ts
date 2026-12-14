@@ -306,6 +306,26 @@ export interface paths {
         patch: operations["change_password_auth_password_patch"];
         trace?: never;
     };
+    "/auth/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Auth Providers
+         * @description Which other ways to sign in are on, so the web app only shows those.
+         */
+        get: operations["auth_providers_auth_providers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/stub/overview": {
         parameters: {
             query?: never;
@@ -425,6 +445,14 @@ export interface components {
              * @description Open alerts, most severe first
              */
             items: components["schemas"]["Alert"][];
+        };
+        /**
+         * AuthProviders
+         * @description The other ways to sign in that are on (GET /auth/providers).
+         */
+        AuthProviders: {
+            /** Google */
+            google: boolean;
         };
         /** Body_login_auth_token_post */
         Body_login_auth_token_post: {
@@ -1082,6 +1110,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Has Password */
+            has_password: boolean;
         };
         /** ValidationError */
         ValidationError: {
@@ -1683,6 +1713,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    auth_providers_auth_providers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthProviders"];
                 };
             };
         };
