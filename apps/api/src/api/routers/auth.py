@@ -23,7 +23,6 @@ import jwt
 from email_validator import EmailNotValidError
 from fastapi import (
     APIRouter,
-    BackgroundTasks,
     Cookie,
     Depends,
     HTTPException,
@@ -44,16 +43,18 @@ from starlette.concurrency import run_in_threadpool
 from api import google_login
 from api.auth import email_verification
 from api.db.models.auth_session import AuthSession
+from api.db.models.oauth_account import OAuthAccount
 from api.db.models.user import User
 from api.db.session import get_db
 from api.rate_limit import RateLimiter, check
 from api.schemas.user import (
     AuthProviders,
-    EmailChange,
     PasswordChange,
     Token,
     UserCreate,
     UserRead,
+    VerifyEmailRequest,
+    VerifyEmailResult,
     normalize_email,
 )
 
@@ -76,6 +77,9 @@ SESSION_LIFETIME = timedelta(days=30)
 LOGIN_FAILURES_PER_EMAIL = RateLimiter(limit=10, window_seconds=15 * 60)
 LOGIN_ATTEMPTS_PER_IP = RateLimiter(limit=30, window_seconds=5 * 60)
 SIGNUPS_PER_IP = RateLimiter(limit=10, window_seconds=60 * 60)
+# Its own count, so many Google clicks from one office address cannot block
+# the password logins from there
+GOOGLE_LOGINS_PER_IP = RateLimiter(limit=30, window_seconds=5 * 60)
 # Each confirmation email counts against the daily limit of the email service
 # (300 on the free Brevo plan), so a user can only ask for a few more (S9-04)
 VERIFY_EMAILS_PER_USER = RateLimiter(limit=3, window_seconds=60 * 60)
@@ -422,63 +426,82 @@ def email_key(raw_email: str) -> str:
     response_model=UserRead,
     status_code=status.HTTP_201_CREATED,
 )
-def register_user(
-    data: UserCreate,
-    request: Request,
-    background: BackgroundTasks,
-    db: DbSession,
-) -> UserRead:
+def register_user(data: UserCreate, request: Request, db: DbSession) -> UserRead:
     check(SIGNUPS_PER_IP.acquire(client_ip(request)))
 
-    user = User(
-        email=data.email,
-        password_hash=hash_password(data.password),
-    )
-    db.add(user)
+    user = abandoned_account(data.email, db)
+    if user is not None:
+        take_over_account(user, data.password, db)
+    else:
+        user = User(
+            email=data.email,
+            password_hash=hash_password(data.password),
+        )
+        db.add(user)
     commit_unique_email(db)
     db.refresh(user)
-    queue_verification_email(user, background)
+    # Inside the request, see send_verification_email. A failed email does not
+    # fail the registration: the user can ask for it again.
+    email_verification.send_verification_email(user)
 
     return UserRead.model_validate(user)
 
 
-def queue_verification_email(user: User, background: BackgroundTasks) -> None:
-    """Send the confirmation email after the response, so SMTP does not slow
-    the request down, and a failed email does not fail it."""
-    background.add_task(
-        email_verification.send_verification_email,
-        user.id,
-        user.email,
-        email_verification.verify_link(user),
+def abandoned_account(email: str, db: Session) -> User | None:
+    """The account with this email, if nobody confirmed it within the life of
+    the confirmation link (24 hours).
+
+    Whoever registered it could not open the link, so the address may not be
+    theirs. Without this, anyone could register someone else's address and
+    block that person from ever signing up with a password. The row is locked,
+    so two registrations at the same moment cannot both take it over.
+    """
+    cutoff = datetime.now(UTC) - email_verification.TOKEN_LIFETIME
+    return db.scalar(
+        select(User)
+        .where(
+            User.email == email,
+            User.email_verified_at.is_(None),
+            User.created_at < cutoff,
+        )
+        .with_for_update()
     )
 
 
-@router.get("/verify-email", include_in_schema=False)
-def verify_email(token: str, db: DbSession) -> RedirectResponse:
-    """The link in the confirmation email. Confirms the address and sends the
-    browser to the web app's /email-verified page, which shows the result
-    (?result=ok, expired or invalid). Not /login: that page sends a signed-in
-    user away, and most users open the link while they are signed in."""
-    result = email_verification.confirm_email(token, db)
-    response = RedirectResponse(
-        f"{email_verification.APP_URL}/email-verified?result={result}",
-        status_code=status.HTTP_303_SEE_OTHER,
-    )
-    response.headers["Cache-Control"] = "no-store"
-    # The token is in this URL, so the next page must not send it on
-    response.headers["Referrer-Policy"] = "no-referrer"
-    return response
+def take_over_account(user: User, password: str, db: Session) -> None:
+    """Give an abandoned account to the person who registers its address now.
+
+    The account keeps its id and its fields, so a real owner who forgot to
+    confirm loses nothing. Whoever registered it before loses every way in:
+    the password, the sessions and any Google link. Does not commit.
+    """
+    user.password_hash = hash_password(password)
+    db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
+    db.execute(delete(OAuthAccount).where(OAuthAccount.user_id == user.id))
+
+
+@router.post("/verify-email", response_model=VerifyEmailResult)
+def verify_email(data: VerifyEmailRequest, db: DbSession) -> VerifyEmailResult:
+    """Confirm the address with the token from the link in the email.
+
+    The link opens the web app's /email-verified page, and its Confirm button
+    calls this. Not a GET on the link itself, because mail scanners open links
+    on their own and would confirm an address that nobody checked. Needs no
+    sign-in, because the token proves that the user got the email.
+    """
+    result = email_verification.confirm_email(data.token, db)
+    return VerifyEmailResult(result=result.value)
 
 
 @router.post("/verify-email/resend", status_code=status.HTTP_204_NO_CONTENT)
-def resend_verification_email(user: CurrentUser, background: BackgroundTasks) -> None:
+def resend_verification_email(user: CurrentUser) -> None:
     if user.email_verified_at is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Your email address is already confirmed",
         )
     check(VERIFY_EMAILS_PER_USER.acquire(str(user.id)))
-    queue_verification_email(user, background)
+    email_verification.send_verification_email(user)
 
 
 @router.post("/token", response_model=Token)
@@ -594,29 +617,6 @@ def read_current_user(user: CurrentUser) -> UserRead:
     return UserRead.model_validate(user)
 
 
-@router.patch("/email", response_model=UserRead)
-def change_email(
-    data: EmailChange, user: CurrentUser, background: BackgroundTasks, db: DbSession
-) -> UserRead:
-    check_current_password(user, data.current_password)
-
-    changed = data.email != user.email
-    if changed:
-        # Each change sends an email, so it counts like a resend. Without
-        # this, one account could send any number of emails to strangers.
-        check(VERIFY_EMAILS_PER_USER.acquire(str(user.id)))
-        user.email = data.email
-        # The new address is not confirmed yet. Links sent to the old one
-        # hold the old address, so they no longer work.
-        user.email_verified_at = None
-    commit_unique_email(db)
-    db.refresh(user)
-    if changed:
-        queue_verification_email(user, background)
-
-    return UserRead.model_validate(user)
-
-
 @router.patch("/password", status_code=status.HTTP_204_NO_CONTENT)
 def change_password(
     data: PasswordChange, auth_session: CurrentSession, db: DbSession
@@ -668,17 +668,34 @@ def auth_providers() -> AuthProviders:
 async def google_login_start(request: Request) -> RedirectResponse:
     """Send the browser to Google's sign-in page."""
     require_google()
-    # The same limit as password logins. A redirect, not a 429, because the
-    # user clicked a link and would otherwise see raw JSON.
-    if LOGIN_ATTEMPTS_PER_IP.acquire(client_ip(request)) is not None:
+    # Started on another address of the site: continue on the address Google
+    # sends back to, or the callback would not get the sign-in cookie set
+    # below. ?moved stops a loop if a proxy ever changed the address.
+    if (
+        not google_login.on_callback_address(request.url.netloc)
+        and "moved" not in request.query_params
+    ):
+        return RedirectResponse(
+            f"{google_login.login_uri()}?moved=1",
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+    # A redirect, not a 429, because the user clicked a link and would
+    # otherwise see raw JSON
+    if GOOGLE_LOGINS_PER_IP.acquire(client_ip(request)) is not None:
         return google_failed()
-    return await google_login.oauth.google.authorize_redirect(
-        request,
-        google_login.GOOGLE_REDIRECT_URI,
-        # Always show Google's account chooser, so a shared computer does not
-        # silently sign in as the last Google account used in this browser
-        prompt="select_account",
-    )
+    try:
+        return await google_login.oauth.google.authorize_redirect(
+            request,
+            google_login.GOOGLE_REDIRECT_URI,
+            # Always show Google's account chooser, so a shared computer does
+            # not silently sign in as the last Google account used here
+            prompt="select_account",
+        )
+    except Exception:
+        # Google's discovery document could not be loaded (Google or the
+        # network is down): the login page, not a raw 500
+        logger.warning("Could not start the Google sign-in", exc_info=True)
+        return google_failed()
 
 
 @router.get("/google/callback", include_in_schema=False)
