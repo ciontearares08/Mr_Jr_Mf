@@ -1,5 +1,5 @@
 # Change base image from trixie to bookworm to support older APSIM dependencies
-FROM mcr.microsoft.com/devcontainers/python:3.13-bookworm AS dev
+FROM mcr.microsoft.com/devcontainers/python:3.13-bookworm@sha256:b4fbd7b45558b3b62ef2d19dd218261a14a11b4d1c5c2cd67236ecf3c8b3556d AS dev
 
 ARG APSIM_VERSION="8110"
 
@@ -20,8 +20,9 @@ RUN apt-get update && export DEBIAN_FRONTEND=noninteractive \
 # APSIM bin folder, read by apsim_models_path() in the sim service
 ENV APSIM_BIN_PATH=/opt/apsim
 
-# Install uv
-RUN pip install --no-cache-dir uv
+# uv pinned, so a new uv release cannot change a build. Raise it by hand in
+# both Dockerfiles (apps/api and apps/sim) together.
+RUN pip install --no-cache-dir uv==0.12.22
 
 WORKDIR /workspace/apps/sim
 

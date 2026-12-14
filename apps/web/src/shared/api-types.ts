@@ -187,6 +187,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/verify-email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify Email
+         * @description Confirm the address with the token from the link in the email.
+         *
+         *     The link opens the web app's /email-verified page, and its Confirm button
+         *     calls this. Not a GET on the link itself, because mail scanners open links
+         *     on their own and would confirm an address that nobody checked. Needs no
+         *     sign-in, because the token proves that the user got the email.
+         */
+        post: operations["verify_email_auth_verify_email_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/verify-email/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resend Verification Email */
+        post: operations["resend_verification_email_auth_verify_email_resend_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/token": {
         parameters: {
             query?: never;
@@ -272,23 +314,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/auth/email": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** Change Email */
-        patch: operations["change_email_auth_email_patch"];
-        trace?: never;
-    };
     "/auth/password": {
         parameters: {
             query?: never;
@@ -304,6 +329,26 @@ export interface paths {
         head?: never;
         /** Change Password */
         patch: operations["change_password_auth_password_patch"];
+        trace?: never;
+    };
+    "/auth/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Auth Providers
+         * @description Which other ways to sign in are on, so the web app only shows those.
+         */
+        get: operations["auth_providers_auth_providers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/stub/overview": {
@@ -479,6 +524,14 @@ export interface components {
             /** Used At */
             used_at: string | null;
         };
+        /**
+         * AuthProviders
+         * @description The other ways to sign in that are on (GET /auth/providers).
+         */
+        AuthProviders: {
+            /** Google */
+            google: boolean;
+        };
         /** Body_login_auth_token_post */
         Body_login_auth_token_post: {
             /** Grant Type */
@@ -528,13 +581,6 @@ export interface components {
              * Format: date
              */
             max: string;
-        };
-        /** EmailChange */
-        EmailChange: {
-            /** Email */
-            email: string;
-            /** Current Password */
-            current_password: string;
         };
         /** EmailInput */
         EmailInput: {
@@ -684,7 +730,7 @@ export interface components {
             id: string;
             /** Field Id */
             field_id: number;
-            /** @description running while any run is running, queued while any run waits, done when every run is done, otherwise failed */
+            /** @description running while any run is running, queued while any run waits, done when at least 80% of the runs are done, otherwise failed */
             status: components["schemas"]["JobStatus"];
             /**
              * Error
@@ -725,7 +771,7 @@ export interface components {
             demo_date: string | null;
             /**
              * N Runs
-             * @description How many weather seasons the job runs
+             * @description How many weather seasons the job runs, one run per season
              */
             n_runs: number;
             /**
@@ -1152,6 +1198,10 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Has Password */
+            has_password: boolean;
+            /** Email Verified */
+            email_verified: boolean;
         };
         /** ValidationError */
         ValidationError: {
@@ -1165,6 +1215,19 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** VerifyEmailRequest */
+        VerifyEmailRequest: {
+            /** Token */
+            token: string;
+        };
+        /** VerifyEmailResult */
+        VerifyEmailResult: {
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "ok" | "expired" | "invalid";
         };
         /** WeakestArea */
         WeakestArea: {
@@ -1549,6 +1612,57 @@ export interface operations {
             };
         };
     };
+    verify_email_auth_verify_email_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyEmailRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerifyEmailResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resend_verification_email_auth_verify_email_resend_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     login_auth_token_post: {
         parameters: {
             query?: never;
@@ -1693,39 +1807,6 @@ export interface operations {
             };
         };
     };
-    change_email_auth_email_patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EmailChange"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UserRead"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     change_password_auth_password_patch: {
         parameters: {
             query?: never;
@@ -1753,6 +1834,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    auth_providers_auth_providers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthProviders"];
                 };
             };
         };

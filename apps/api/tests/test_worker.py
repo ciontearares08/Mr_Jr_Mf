@@ -20,11 +20,16 @@ from api.db.models.simulation import RunStatus, SimulationDaily, SimulationRun
 from api.db.models.weather_daily import WeatherDaily
 from api.jobs import worker
 from api.jobs.queue import queue_job
+from api.jobs.status import job_error, job_status
+from api.schemas.job import JobStatus
 from api.weather.dmi import NoWeatherData
+from api.weather.ensemble import ENSEMBLE_SEASONS
 
 CELL = "10km_test_1"
 SEASON = "2025/26"
 INPUTS = {"demo_date": dt.date(2026, 3, 15), "sowing_date": dt.date(2025, 10, 1)}
+# Two past seasons of the ensemble, enough to tell the members apart
+PAST = ["2023/24", "2024/25"]
 
 
 @pytest.fixture(autouse=True)
@@ -72,7 +77,7 @@ def field(db: Session) -> Field:
     return field
 
 
-def add_season_weather(db: Session, first_year: int = 2025) -> None:
+def add_season_weather(db: Session, first_year: int = 2025, rain: float = 1.0) -> None:
     start = dt.date(first_year, 9, 1)
     db.add_all(
         WeatherDaily(
@@ -81,7 +86,7 @@ def add_season_weather(db: Session, first_year: int = 2025) -> None:
             radn=10.0,
             maxt=12.0,
             mint=4.0,
-            rain=1.0,
+            rain=rain,
         )
         for i in range(365)
     )
@@ -277,6 +282,107 @@ def test_a_job_without_stored_weather_fails_with_a_clear_message(
     [run] = runs_of(db, field)
     assert run.status == RunStatus.failed
     assert "No weather is stored for 10km_test_1" in run.error
+    assert sim.requests == []
+
+
+def test_an_ensemble_job_sends_the_observed_weather_then_each_past_season(
+    db: Session, field: Field
+) -> None:
+    # The rain tells the seasons apart: 1 mm observed, 23 and 24 mm in the past
+    add_season_weather(db, 2023, rain=23.0)
+    add_season_weather(db, 2024, rain=24.0)
+    add_season_weather(db, 2025)
+    queue_job(db, field.id, PAST, INPUTS)
+    sim = FakeSim()
+
+    worker.work_once(db, sim)
+
+    [request] = sim.requests
+    members = {member["season"]: member["met"] for member in request["members"]}
+    assert list(members) == PAST
+    for season, past_rain in (("2023/24", 23.0), ("2024/25", 24.0)):
+        met = members[season]
+        # Every member covers the observed season and runs on to 31 October,
+        # whatever its past season
+        assert len(met) == 365 + 61
+        assert (met[0]["date"], met[-1]["date"]) == ("2025-09-01", "2026-10-31")
+        rain = {row["date"]: row["rain"] for row in met}
+        # Observed up to and including the demo date, the past season after it
+        assert rain["2026-03-15"] == 1.0
+        assert rain["2026-03-16"] == past_rain
+    assert {run.status for run in runs_of(db, field)} == {RunStatus.done}
+
+
+@pytest.mark.parametrize(
+    ("n_failed", "status"),
+    [(0, JobStatus.done), (2, JobStatus.done), (3, JobStatus.failed)],
+)
+def test_an_ensemble_job_is_done_when_80_percent_of_its_runs_work(
+    db: Session, field: Field, n_failed: int, status: JobStatus
+) -> None:
+    add_season_weather(db)
+    queue_job(db, field.id, ENSEMBLE_SEASONS, INPUTS)
+    failed = {
+        season: "WeatherGapError: 30 days missing"
+        for season in ENSEMBLE_SEASONS[:n_failed]
+    }
+
+    worker.work_once(db, FakeSim(failed_seasons=failed))
+
+    runs = runs_of(db, field)
+    assert len(runs) == 10
+    assert sum(run.status == RunStatus.done for run in runs) == 10 - n_failed
+    assert job_status(runs) == status
+    # A done job has no error, even with a few failed runs
+    if status == JobStatus.done:
+        assert job_error(runs) is None
+    else:
+        assert job_error(runs) == "WeatherGapError: 30 days missing"
+
+
+@pytest.mark.parametrize(
+    ("inputs", "message"),
+    [
+        (
+            {"sowing_date": dt.date(2025, 10, 1)},
+            "The job has no demo date, so it has no ensemble weather.",
+        ),
+        (
+            {**INPUTS, "demo_date": dt.date(2026, 9, 15)},
+            (
+                "Could not build the ensemble weather: The demo date 2026-09-15 "
+                "is not in the 2025/26 season"
+            ),
+        ),
+    ],
+    ids=["no demo date", "demo date after the season"],
+)
+def test_an_ensemble_job_without_usable_demo_date_fails_with_the_reason(
+    db: Session, field: Field, inputs: dict[str, Any], message: str
+) -> None:
+    add_season_weather(db)
+    queue_job(db, field.id, PAST, inputs)
+    sim = FakeSim()
+
+    worker.work_once(db, sim)
+
+    runs = runs_of(db, field)
+    assert {run.status for run in runs} == {RunStatus.failed}
+    assert runs[0].error.startswith(message)
+    assert sim.requests == []
+
+
+def test_an_ensemble_job_without_any_weather_fails_with_a_clear_message(
+    db: Session, field: Field
+) -> None:
+    queue_job(db, field.id, PAST, INPUTS)
+    sim = FakeSim()
+
+    worker.work_once(db, sim)
+
+    runs = runs_of(db, field)
+    assert {run.status for run in runs} == {RunStatus.failed}
+    assert "No weather is stored for 10km_test_1" in runs[0].error
     assert sim.requests == []
 
 

@@ -19,6 +19,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from api.db.models.simulation import RunStatus, SimulationRun
+from api.jobs.status import job_is_not_failed
 
 
 def queue_job(
@@ -36,7 +37,8 @@ def queue_job(
     If a job of this field with the same inputs and seasons is queued, running
     or done, nothing is queued and the function returns that job's id, because
     the results would be the same. So a page reload or a second tab does not
-    run the ensemble twice. A job with a failed run is queued again.
+    run the ensemble twice. A failed job is queued again (see
+    api.jobs.status.job_status: a done job can have a few failed runs).
 
     Two requests at the same time could both find no job and both queue one, so
     the check and the insert run under a lock on the field and inputs that lasts
@@ -74,10 +76,10 @@ def queue_job(
 
 
 def find_reusable_job(db: Session, field_id: int, inputs_hash: str) -> uuid.UUID | None:
-    """Return the newest job of the field with these inputs that has no failed run.
+    """Return the newest job of the field with these inputs that did not fail.
 
-    That is a job whose runs are queued, running or done. A stuck run counts
-    too: the worker queues it again or fails it (see requeue_stuck_runs).
+    That is a job that is queued, running or done. A stuck run counts too: the
+    worker queues it again or fails it (see requeue_stuck_runs).
     """
     return db.scalar(
         select(SimulationRun.job_id)
@@ -86,7 +88,7 @@ def find_reusable_job(db: Session, field_id: int, inputs_hash: str) -> uuid.UUID
             SimulationRun.inputs_hash == inputs_hash,
         )
         .group_by(SimulationRun.job_id)
-        .having(func.bool_and(SimulationRun.status != RunStatus.failed))
+        .having(job_is_not_failed())
         .order_by(func.max(SimulationRun.created_at).desc())
         .limit(1)
     )

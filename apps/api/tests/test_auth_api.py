@@ -467,54 +467,6 @@ def test_change_password_to_same_password_fails(
     assert client.get("/auth/me", headers=headers).status_code == 200
 
 
-# CHANGE EMAIL
-def test_change_email(client: TestClient, sign_up: SignUp, email: str) -> None:
-    """An email change returns the new email, and the user logs in with it."""
-    old_email, headers = sign_up(password=PASSWORD)
-
-    response = client.patch(
-        "/auth/email",
-        json={"email": email, "current_password": PASSWORD},
-        headers=headers,
-    )
-
-    assert response.status_code == 200
-    assert response.json()["email"] == email
-    assert login(client, email).status_code == 200
-    assert login(client, old_email).status_code == 401
-
-
-def test_change_email_to_taken_email_fails(client: TestClient, sign_up: SignUp) -> None:
-    """An email change to another user's email returns 400 and keeps the old email."""
-    taken_email, _ = sign_up()
-    email, headers = sign_up(password=PASSWORD)
-
-    response = client.patch(
-        "/auth/email",
-        json={"email": taken_email, "current_password": PASSWORD},
-        headers=headers,
-    )
-
-    assert response.status_code == 400
-    assert response.json()["detail"] == "Email already registered"
-    assert client.get("/auth/me", headers=headers).json()["email"] == email
-
-
-def test_change_email_wrong_current_password_fails(
-    client: TestClient, sign_up: SignUp, email: str
-) -> None:
-    """An email change with the wrong current password returns 400."""
-    _, headers = sign_up()
-
-    response = client.patch(
-        "/auth/email",
-        json={"email": email, "current_password": "wrongpassword"},
-        headers=headers,
-    )
-
-    assert response.status_code == 400
-
-
 # Rate limits (S4-36 follow-up 10)
 
 
