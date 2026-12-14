@@ -8,7 +8,7 @@ from api.db.models.field import Field
 from api.db.models.field_member import FieldMember, FieldRole
 from api.geometry import area_ha
 from api.jobs.field_jobs import queue_field_job
-from api.routers.auth import CurrentUser, DbSession
+from api.routers.auth import CurrentUser, DbSession, VerifiedUser
 from api.schemas.common import GeoJSONPolygon
 from api.schemas.field import (
     FieldCreate,
@@ -43,7 +43,10 @@ def to_read(field: Field, role: FieldRole) -> FieldRead:
 
 
 @router.post("", response_model=FieldCreated, status_code=status.HTTP_201_CREATED)
-def create_field(data: FieldCreate, user: CurrentUser, db: DbSession) -> FieldCreated:
+def create_field(data: FieldCreate, user: VerifiedUser, db: DbSession) -> FieldCreated:
+    # Only a confirmed user creates fields (S9-04). Registering takes over an
+    # account that nobody confirmed within 24 hours, and that account must have
+    # no fields to hand over to whoever registers the address next.
     polygon = data.geometry.shape
     window = data.sowing_window
     field = Field(

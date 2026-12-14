@@ -45,6 +45,20 @@ def field_id(client: TestClient, owner: dict[str, str]) -> int:
     return response.json()["id"]
 
 
+def test_an_unconfirmed_user_cannot_create_a_field(
+    client: TestClient, db: Session, sign_up: SignUp
+) -> None:
+    # Registering takes over an account nobody confirmed within 24 hours, so
+    # such an account must have no fields to hand over (S9-04)
+    _, unconfirmed = sign_up(confirmed=False)
+
+    response = client.post("/fields", json=NEW_FIELD, headers=unconfirmed)
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Please confirm your email address first"
+    assert client.get("/fields", headers=unconfirmed).json() == []
+
+
 def test_the_creator_is_the_owner(
     client: TestClient, owner: dict[str, str], field_id: int
 ) -> None:
