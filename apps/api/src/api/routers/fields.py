@@ -1,4 +1,4 @@
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Response, status
 from geoalchemy2.shape import from_shape, to_shape
 from shapely.geometry import mapping
 from sqlalchemy import select
@@ -10,7 +10,13 @@ from api.geometry import area_ha
 from api.jobs.field_jobs import queue_field_job
 from api.routers.auth import CurrentUser, DbSession
 from api.schemas.common import GeoJSONPolygon
-from api.schemas.field import FieldCreate, FieldCreated, FieldRead, SowingWindow
+from api.schemas.field import (
+    FieldCreate,
+    FieldCreated,
+    FieldRead,
+    FieldUpdate,
+    SowingWindow,
+)
 from api.settings import get_demo_date
 from api.weather.grid import cell_for_geometry
 from api.weather.stations import wind_station_or_none
@@ -77,3 +83,45 @@ def list_fields(user: CurrentUser, db: DbSession) -> list[FieldRead]:
 def read_field(field_id: int, user: CurrentUser, db: DbSession) -> FieldRead:
     field, role = require_role(field_id, user, db, FieldRole.viewer)
     return to_read(field, role)
+
+
+@router.patch("/{field_id}", response_model=FieldRead)
+def update_field(
+    field_id: int,
+    data: FieldUpdate,
+    user: CurrentUser,
+    db: DbSession,
+) -> FieldRead:
+    field, role = require_role(field_id, user, db, FieldRole.owner)
+
+    sowing_changed = False
+
+    if "name" in data.model_fields_set and data.name is not None:
+        field.name = data.name
+
+    if "sowing_date" in data.model_fields_set and data.sowing_date is not None:
+        field.sowing_date = data.sowing_date
+        field.sowing_window_start = None
+        field.sowing_window_end = None
+        sowing_changed = True
+    elif "sowing_window" in data.model_fields_set and data.sowing_window is not None:
+        field.sowing_window_start = data.sowing_window.start
+        field.sowing_window_end = data.sowing_window.end
+        field.sowing_date = None
+        sowing_changed = True
+
+    if sowing_changed:
+        # TODO(S3-02): queue a rerun
+        pass
+
+    result = to_read(field, role)
+    db.commit()
+    return result
+
+
+@router.delete("/{field_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_field(field_id: int, user: CurrentUser, db: DbSession) -> Response:
+    field, _role = require_role(field_id, user, db, FieldRole.owner)
+    db.delete(field)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
