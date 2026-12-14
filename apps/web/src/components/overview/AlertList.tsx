@@ -42,18 +42,8 @@ function formatDate(date: string): string {
 }
 
 export default function AlertList({ alerts }: AlertListProps) {
-  if (alerts.length === 0) {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle>Alerts</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <p className="text-sm text-muted-foreground">No alerts.</p>
-        </CardContent>
-      </Card>
-    );
-  }
+  // The section only shows when there is something to warn about
+  if (alerts.length === 0) return null;
 
   return (
     <section className="space-y-4">
