@@ -27,7 +27,7 @@ def test_a_sensitive_stage_within_14_days_opens_an_alert() -> None:
 
     assert sensitive_stage_ahead(stages, DEMO_DATE) == {
         "type": "sensitive_stage",
-        "severity": "warning",
+        "severity": AlertSeverity.warning,
         "stage": "Anthesis",
         "start_date": dt.date(2027, 6, 10),
         "end_date": dt.date(2027, 6, 14),
@@ -40,11 +40,11 @@ def test_a_sensitive_stage_within_14_days_opens_an_alert() -> None:
     [
         (dt.date(2027, 5, 31), False),  # already passed
         (dt.date(2027, 6, 1), True),  # on the demo date
-        (dt.date(2027, 6, 15), True),  # the 14th day
-        (dt.date(2027, 6, 16), False),  # the 15th day
+        (dt.date(2027, 6, 14), True),  # 13 days after
+        (dt.date(2027, 6, 15), False),  # 14 days after
     ],
 )
-def test_the_window_is_the_demo_date_and_the_next_14_days(
+def test_the_window_is_the_demo_date_and_the_next_13_days(
     median: dt.date, opens: bool
 ) -> None:
     stages = {"DoubleRidge": dates(median, median, median)}
@@ -86,7 +86,7 @@ def test_no_alert_without_the_sensitive_stages() -> None:
 def test_alert_text_soil_water_low() -> None:
     alert: AlertDict = {
         "type": "soil_water_low",
-        "severity": "warning",
+        "severity": AlertSeverity.warning,
         "start_date": dt.date(2027, 6, 5),
         "end_date": dt.date(2027, 6, 5),
         "value": 42.0,
@@ -104,7 +104,7 @@ def test_alert_text_soil_water_low() -> None:
 def test_alert_text_waterlogging() -> None:
     alert: AlertDict = {
         "type": "waterlogging",
-        "severity": "critical",
+        "severity": AlertSeverity.critical,
         "start_date": dt.date(2027, 6, 3),
         "end_date": dt.date(2027, 6, 6),
         "value": 0.45,
@@ -122,7 +122,7 @@ def test_alert_text_waterlogging() -> None:
 def test_alert_text_sensitive_stage_uses_the_farmer_name() -> None:
     alert: AlertDict = {
         "type": "sensitive_stage",
-        "severity": "warning",
+        "severity": AlertSeverity.warning,
         "stage": "Anthesis",
         "start_date": dt.date(2027, 6, 10),
         "end_date": dt.date(2027, 6, 14),
@@ -141,7 +141,7 @@ def test_alert_text_sensitive_stage_uses_the_farmer_name() -> None:
 def test_alert_text_refuses_an_unknown_type() -> None:
     alert: AlertDict = {
         "type": "frost",
-        "severity": "warning",
+        "severity": AlertSeverity.warning,
         "start_date": DEMO_DATE,
         "end_date": DEMO_DATE,
         "value": 0.0,
