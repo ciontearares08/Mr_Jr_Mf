@@ -24,10 +24,6 @@ class UserCreate(EmailInput):
     password: Password
 
 
-class EmailChange(EmailInput):
-    current_password: str
-
-
 class PasswordChange(BaseModel):
     current_password: str
     new_password: Password
@@ -42,6 +38,8 @@ class UserRead(BaseModel):
     # False for a user who only signs in with Google, so the web app can hide
     # the forms that ask for the current password
     has_password: bool
+    # False until the user opened the link in the confirmation email (S9-04)
+    email_verified: bool
 
 
 class AuthProviders(BaseModel):
@@ -62,3 +60,13 @@ def normalize_email(raw_email: str) -> str:
         check_deliverability=False,
     )
     return result.normalized.casefold()
+
+
+class VerifyEmailRequest(BaseModel):
+    # The token from the link in the confirmation email
+    token: str
+
+
+class VerifyEmailResult(BaseModel):
+    # ok, or why the link did not confirm the address
+    result: Literal["ok", "expired", "invalid"]

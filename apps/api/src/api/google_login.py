@@ -13,6 +13,7 @@ session cookie (Starlette's SessionMiddleware, added in main.py).
 import os
 import secrets
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -106,14 +107,11 @@ def user_for_google(claims: Mapping[str, Any], db: Session) -> User:
 
     1. A Google account seen before: its user, found by Google's "sub".
     2. Otherwise a user with the same email (who signed up with a password):
-       the Google account is linked to them, after they lose their password,
-       their sessions and any other Google link.
+       the Google account is linked to them. If they never confirmed the
+       address, they lose the password and their sessions first.
     3. Otherwise a new user without a password.
 
-    Registering does not prove that someone owns the address, so the user in
-    step 2 may be an account that someone else made in the Google user's name.
-    Linking it as it is would let that person keep reading everything the
-    Google user adds, with the password and the sessions they already have.
+    Google has checked the address, so the user counts as confirmed (S9-04).
 
     Only an email that Google has verified is trusted. Otherwise anyone could
     make a Google account with someone else's email and take over their user.
@@ -132,19 +130,27 @@ def user_for_google(claims: Mapping[str, Any], db: Session) -> User:
     if user is not None:
         return user
 
+    now = datetime.now(UTC)
     user = db.scalar(select(User).where(User.email == email))
     if user is None:
-        user = User(email=email, password_hash=None)
+        user = User(email=email, password_hash=None, email_verified_at=now)
         db.add(user)
-    else:
-        # Google has checked that this person owns the address, so the account
-        # becomes theirs alone. A real owner who had a password signs in with
-        # Google from now on.
+    elif user.email_verified_at is None:
+        # Someone registered this address with a password but never confirmed
+        # it (S9-04). The Google user owns the address, so it may be someone
+        # else's account made in their name. Take the account away from
+        # whoever knows the password: remove the password and end every
+        # session, then link. Linking without this would let the person who
+        # registered keep reading everything the Google user adds.
+        # A real owner who never opened the link also loses the password this
+        # way. They still sign in with Google.
         user.password_hash = None
         db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
-        # Whoever made the account could have linked their own Google account
-        # first and then changed the email to this address
+        # Also any Google link, so nobody else keeps a way in
         db.execute(delete(OAuthAccount).where(OAuthAccount.user_id == user.id))
+        user.email_verified_at = now
+    # A confirmed password user proved they own the address, the same one that
+    # Google checked, so linking gives nobody new access
     db.add(OAuthAccount(user=user, provider=GOOGLE, subject=subject))
     try:
         db.commit()

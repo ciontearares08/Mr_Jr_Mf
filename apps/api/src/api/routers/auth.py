@@ -41,17 +41,20 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from api import google_login
+from api.auth import email_verification
 from api.db.models.auth_session import AuthSession
+from api.db.models.oauth_account import OAuthAccount
 from api.db.models.user import User
 from api.db.session import get_db
 from api.rate_limit import RateLimiter, check
 from api.schemas.user import (
     AuthProviders,
-    EmailChange,
     PasswordChange,
     Token,
     UserCreate,
     UserRead,
+    VerifyEmailRequest,
+    VerifyEmailResult,
     normalize_email,
 )
 
@@ -77,6 +80,9 @@ SIGNUPS_PER_IP = RateLimiter(limit=10, window_seconds=60 * 60)
 # Its own count, so many Google clicks from one office address cannot block
 # the password logins from there
 GOOGLE_LOGINS_PER_IP = RateLimiter(limit=30, window_seconds=5 * 60)
+# Each confirmation email counts against the daily limit of the email service
+# (300 on the free Brevo plan), so a user can only ask for a few more (S9-04)
+VERIFY_EMAILS_PER_USER = RateLimiter(limit=3, window_seconds=60 * 60)
 
 REFRESH_COOKIE_NAME = "refresh_token"
 # The browser only sends the cookie to /auth/*, not with every API request.
@@ -369,8 +375,23 @@ def get_signing_out_session(
     return auth_session
 
 
+def get_verified_user(user: Annotated[User, Depends(get_current_user)]) -> User:
+    """The current user, if they confirmed their email address (S9-04).
+
+    For routes that trust the address, like joining a field with a code
+    (S6-33), which checks it against the owner's list.
+    """
+    if user.email_verified_at is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Please confirm your email address first",
+        )
+    return user
+
+
 CurrentSession = Annotated[AuthSession, Depends(get_current_session)]
 CurrentUser = Annotated[User, Depends(get_current_user)]
+VerifiedUser = Annotated[User, Depends(get_verified_user)]
 SigningOutSession = Annotated[AuthSession, Depends(get_signing_out_session)]
 
 
@@ -408,15 +429,79 @@ def email_key(raw_email: str) -> str:
 def register_user(data: UserCreate, request: Request, db: DbSession) -> UserRead:
     check(SIGNUPS_PER_IP.acquire(client_ip(request)))
 
-    user = User(
-        email=data.email,
-        password_hash=hash_password(data.password),
-    )
-    db.add(user)
+    user = abandoned_account(data.email, db)
+    if user is not None:
+        take_over_account(user, data.password, db)
+    else:
+        user = User(
+            email=data.email,
+            password_hash=hash_password(data.password),
+        )
+        db.add(user)
     commit_unique_email(db)
     db.refresh(user)
+    # Inside the request, see send_verification_email. A failed email does not
+    # fail the registration: the user can ask for it again.
+    email_verification.send_verification_email(user)
 
     return UserRead.model_validate(user)
+
+
+def abandoned_account(email: str, db: Session) -> User | None:
+    """The account with this email, if nobody confirmed it within the life of
+    the confirmation link (24 hours).
+
+    Whoever registered it could not open the link, so the address may not be
+    theirs. Without this, anyone could register someone else's address and
+    block that person from ever signing up with a password. The row is locked,
+    so two registrations at the same moment cannot both take it over.
+    """
+    cutoff = datetime.now(UTC) - email_verification.TOKEN_LIFETIME
+    return db.scalar(
+        select(User)
+        .where(
+            User.email == email,
+            User.email_verified_at.is_(None),
+            User.created_at < cutoff,
+        )
+        .with_for_update()
+    )
+
+
+def take_over_account(user: User, password: str, db: Session) -> None:
+    """Give an abandoned account to the person who registers its address now.
+
+    The account keeps its id and its fields, so a real owner who forgot to
+    confirm loses nothing. Whoever registered it before loses every way in:
+    the password, the sessions and any Google link. Does not commit.
+    """
+    user.password_hash = hash_password(password)
+    db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
+    db.execute(delete(OAuthAccount).where(OAuthAccount.user_id == user.id))
+
+
+@router.post("/verify-email", response_model=VerifyEmailResult)
+def verify_email(data: VerifyEmailRequest, db: DbSession) -> VerifyEmailResult:
+    """Confirm the address with the token from the link in the email.
+
+    The link opens the web app's /email-verified page, and its Confirm button
+    calls this. Not a GET on the link itself, because mail scanners open links
+    on their own and would confirm an address that nobody checked. Needs no
+    sign-in, because the token proves that the user got the email.
+    """
+    result = email_verification.confirm_email(data.token, db)
+    return VerifyEmailResult(result=result.value)
+
+
+@router.post("/verify-email/resend", status_code=status.HTTP_204_NO_CONTENT)
+def resend_verification_email(user: CurrentUser) -> None:
+    if user.email_verified_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Your email address is already confirmed",
+        )
+    check(VERIFY_EMAILS_PER_USER.acquire(str(user.id)))
+    email_verification.send_verification_email(user)
 
 
 @router.post("/token", response_model=Token)
@@ -529,17 +614,6 @@ def logout_everywhere(
 
 @router.get("/me", response_model=UserRead)
 def read_current_user(user: CurrentUser) -> UserRead:
-    return UserRead.model_validate(user)
-
-
-@router.patch("/email", response_model=UserRead)
-def change_email(data: EmailChange, user: CurrentUser, db: DbSession) -> UserRead:
-    check_current_password(user, data.current_password)
-
-    user.email = data.email
-    commit_unique_email(db)
-    db.refresh(user)
-
     return UserRead.model_validate(user)
 
 

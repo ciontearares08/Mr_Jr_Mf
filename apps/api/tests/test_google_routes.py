@@ -261,22 +261,16 @@ def test_a_google_only_user_cannot_log_in_with_a_password(
     assert response.json()["detail"] == "Incorrect email or password"
 
 
-@pytest.mark.parametrize(
-    ("path", "body"),
-    [
-        ("/auth/email", {"email": "new@example.com", "current_password": "x"}),
-        (
-            "/auth/password",
-            {"current_password": "x", "new_password": "a new long password"},
-        ),
-    ],
-)
-def test_a_google_only_user_cannot_change_email_or_password(
-    client: TestClient, google: FakeGoogle, path: str, body: dict[str, str]
+def test_a_google_only_user_cannot_change_the_password(
+    client: TestClient, google: FakeGoogle
 ) -> None:
     headers = google_user_headers(client)
 
-    response = client.patch(path, json=body, headers=headers)
+    response = client.patch(
+        "/auth/password",
+        json={"current_password": "x", "new_password": "a new long password"},
+        headers=headers,
+    )
 
     assert response.status_code == 400
     assert "Google" in response.json()["detail"]
