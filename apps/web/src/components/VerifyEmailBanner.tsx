@@ -17,23 +17,25 @@ const RESULT_TEXT: Record<ResendResult, string> = {
 /**
  * Asks a signed-in user to confirm their email address (S9-04), with a button
  * that sends the link again. Shown on every page under the navbar until the
- * address is confirmed. A confirmed address is needed to join a field that
- * someone shares with you, because joining checks the address.
+ * address is confirmed. A confirmed address is needed to create a field, and
+ * to join one that someone shares with you, because joining checks it.
  */
 export default function VerifyEmailBanner() {
   const user = useCurrentUser();
   const location = useLocation();
 
-  // After a link that worked, /email-verified says so itself. After an
-  // expired or broken link, that page points to this note, so it stays.
-  const linkWorked =
+  // /email-verified asks the user to confirm and shows the result itself.
+  // Only after an expired or broken link does that page point to this note.
+  const result = new URLSearchParams(location.search).get("result");
+  const onConfirmPage =
     location.pathname === "/email-verified" &&
-    new URLSearchParams(location.search).get("result") === "ok";
+    result !== "expired" &&
+    result !== "invalid";
   if (
     user.status !== "signed_in" ||
     user.emailVerified !== false ||
     user.email === null ||
-    linkWorked
+    onConfirmPage
   ) {
     return null;
   }
@@ -64,8 +66,8 @@ function Banner({ email, reload }: { email: string; reload: () => void }) {
       <AlertDescription>
         <p>
           We sent a link to <strong>{email}</strong>. Open it to confirm that
-          the address is yours. You need a confirmed address to join a field
-          that someone shares with you.
+          the address is yours. You need a confirmed address to create a field
+          or to join one that someone shares with you.
         </p>
         <div className="flex flex-wrap items-center gap-3">
           <Button

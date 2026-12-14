@@ -42,13 +42,26 @@ function tokenOf(state: AuthState): string | null {
  * then signs in as that account. A refresh comes about every 15 minutes, so this is one small
  * request per tab in that time.
  */
+const RELOAD_EVENT = "current-user-reload";
+
 export function useCurrentUser(): CurrentUser {
   const [token, setToken] = useState(() => tokenOf(getAuthState()));
   const [checking, setChecking] = useState(token === null);
   const [me, setMe] = useState<UserRead | null>(null);
   // Changing it loads GET /auth/me again with the same token
   const [reloads, setReloads] = useState(0);
-  const reload = useCallback(() => setReloads((n) => n + 1), []);
+  // Every component that uses this hook loads the user again, not only the
+  // one that asked: after /email-verified confirms the address, the banner's
+  // copy must see it too
+  const reload = useCallback(
+    () => window.dispatchEvent(new Event(RELOAD_EVENT)),
+    [],
+  );
+  useEffect(() => {
+    const bump = () => setReloads((n) => n + 1);
+    window.addEventListener(RELOAD_EVENT, bump);
+    return () => window.removeEventListener(RELOAD_EVENT, bump);
+  }, []);
 
   useEffect(
     () =>
