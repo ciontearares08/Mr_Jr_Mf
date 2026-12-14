@@ -6,6 +6,8 @@
 #   bash deploy/gcp/deploy.sh
 # Google sign-in is on when google-login.sh has stored its secrets.
 # GOOGLE_SIGN_IN=off bash deploy/gcp/deploy.sh deploys without it.
+# The confirmation emails are on when email.sh has stored its secrets.
+# EMAIL=off bash deploy/gcp/deploy.sh deploys without them.
 #
 # The images are built by Cloud Build, so nothing is built or pushed from your
 # machine. Each deploy tags the images with the current git commit.
@@ -141,6 +143,28 @@ elif [[ ${google_secrets} -gt 0 ]]; then
     echo "   Warning: Google sign-in stays off, a secret is missing. Run: bash deploy/gcp/google-login.sh" >&2
 else
     echo "   Google sign-in off (run google-login.sh to turn it on)"
+fi
+# Confirmation emails (S9-04), once email.sh has stored its secrets. Without
+# them, new users with a password stay unconfirmed and cannot create fields.
+# The API needs APP_URL for the link in the email, so the site must exist.
+email_secrets=0
+for secret in "${SECRET_SMTP_USERNAME}" "${SECRET_MAIL_FROM}" "${SECRET_SMTP_PASSWORD}"; do
+    if gcloud secrets describe "${secret}" >/dev/null 2>&1; then
+        email_secrets=$((email_secrets + 1))
+    fi
+done
+if [[ "${EMAIL:-on}" == "off" ]]; then
+    echo "   Emails off (EMAIL=off)"
+elif [[ ${email_secrets} -eq 3 && -n "${SITE_URL}" ]]; then
+    echo "   Emails on, with links to ${SITE_URL}"
+    site_secrets="${site_secrets},SMTP_USERNAME=${SECRET_SMTP_USERNAME}:latest,MAIL_FROM=${SECRET_MAIL_FROM}:latest,SMTP_PASSWORD=${SECRET_SMTP_PASSWORD}:latest"
+elif [[ ${email_secrets} -eq 3 ]]; then
+    echo "   Warning: emails stay off until the next deploy, once the site exists" >&2
+elif [[ ${email_secrets} -gt 0 ]]; then
+    # The API would refuse to start with only some of the settings
+    echo "   Warning: emails stay off, a secret is missing. Run: bash deploy/gcp/email.sh" >&2
+else
+    echo "   Emails off (run email.sh to turn them on)"
 fi
 gcloud run deploy "${API_SERVICE}" \
     --image="${API_IMAGE}" \

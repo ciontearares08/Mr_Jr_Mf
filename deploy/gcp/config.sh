@@ -26,7 +26,8 @@ SQL_CONNECTION="${PROJECT_ID}:${REGION}:${SQL_INSTANCE}"
 # One service account per part, each with only the roles it needs:
 #   api      Cloud SQL, the database-url-app and jwt-secret-key secrets (serves
 #            the web app, and also runs the demo seed), and the three Google
-#            sign-in secrets once google-login.sh has made them
+#            sign-in secrets once google-login.sh has made them, and the three
+#            email secrets once email.sh has made them
 #   worker   Cloud SQL, the database-url-app secret, calling the private sim
 #   sim      none
 #   migrate  Cloud SQL, the database-url (postgres) and app-db-password secrets
@@ -49,6 +50,11 @@ SECRET_JWT="jwt-secret-key"
 SECRET_GOOGLE_CLIENT_ID="google-client-id"
 SECRET_GOOGLE_CLIENT_SECRET="google-client-secret"
 SECRET_SESSION="session-secret-key"
+# Confirmation emails through Brevo (S9-04). Made by email.sh. deploy.sh turns
+# the emails on only when all three exist.
+SECRET_SMTP_USERNAME="smtp-username"
+SECRET_MAIL_FROM="mail-from"
+SECRET_SMTP_PASSWORD="smtp-password"
 
 # Cloud Run names
 API_SERVICE="agri-api"
