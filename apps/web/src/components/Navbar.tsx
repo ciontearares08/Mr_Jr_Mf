@@ -33,7 +33,9 @@ export default function Navbar() {
         </Link>
 
         <div className="flex items-center gap-2">
-          <DemoClock />
+          {user.status === "signed_in" && (
+            <DemoClock isPresenter={user.isPresenter === true} />
+          )}
 
           {/* buttonVariants() gives a normal link the same look as a <Button> */}
           <Link to="/fieldmap" className={buttonVariants({ variant: "ghost" })}>
