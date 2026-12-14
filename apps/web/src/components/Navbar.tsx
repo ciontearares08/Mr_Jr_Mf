@@ -1,4 +1,4 @@
-import { ChevronDownIcon, LogOutIcon } from "lucide-react";
+import { ChevronDownIcon, LogOutIcon, UserIcon } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -6,10 +6,12 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { logout } from "@/services/auth";
+import DemoClock from "./DemoClock";
 import ThemeToggle from "./ThemeToggle";
 
 export default function Navbar() {
@@ -31,7 +33,11 @@ export default function Navbar() {
           Smart Agriculture
         </Link>
 
-        <div className="flex gap-2">
+        <div className="flex items-center gap-2">
+          {user.status === "signed_in" && (
+            <DemoClock isPresenter={user.isPresenter === true} />
+          )}
+
           {/* buttonVariants() gives a normal link the same look as a <Button> */}
           <Link to="/fieldmap" className={buttonVariants({ variant: "ghost" })}>
             Field Map
@@ -51,8 +57,7 @@ export default function Navbar() {
             </Link>
           )}
           {user.status === "signed_in" && (
-            // We have no usernames yet, so the email stands in for one.
-            // More account items (settings, profile) can go in this menu.
+            // We have no usernames yet, so the email stands in for one
             <DropdownMenu>
               <DropdownMenuTrigger render={<Button variant="ghost" />}>
                 <span className="max-w-48 truncate">
@@ -61,6 +66,11 @@ export default function Navbar() {
                 <ChevronDownIcon />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={() => navigate("/account")}>
+                  <UserIcon />
+                  Account
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={handleLogout}>
                   <LogOutIcon />
                   Log out

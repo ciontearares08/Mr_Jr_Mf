@@ -4,7 +4,7 @@ import { Navigate, useLocation } from "react-router-dom";
 import { Spinner } from "@/components/ui/spinner";
 import { getAuthState, onAuthChange, restoreSession } from "@/services/auth";
 
-// Pages under /fields need a login (S4-45). The access token lives in memory
+// Pages under /fields (S4-45) and /account need a login. The access token lives in memory
 // (services/auth.ts), so after a reload the refresh cookie must sign the tab
 // in again before we know whether the user is logged in.
 export default function RequireAuth({ children }: { children: ReactNode }) {
