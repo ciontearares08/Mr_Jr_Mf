@@ -17,6 +17,7 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { GoogleLogin } from "@/components/GoogleLogin";
 import { fromState, pathAfterLogin } from "@/services/afterLogin";
 import { AuthError, login, register } from "@/services/auth";
 
@@ -94,6 +95,10 @@ export function SignupForm({
         <CardContent>
           <form onSubmit={handleSubmit}>
             <FieldGroup>
+              <GoogleLogin
+                label="Sign up with Google"
+                separator="Or sign up with email"
+              />
               {error && (
                 <p
                   className="text-sm text-destructive text-center"

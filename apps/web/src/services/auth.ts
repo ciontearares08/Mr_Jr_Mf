@@ -2,6 +2,7 @@ import type { components } from "@/shared/api-types";
 import { API_URL } from "./config";
 
 type Token = components["schemas"]["Token"];
+type AuthProviders = components["schemas"]["AuthProviders"];
 
 /*
 The sign-in state of this browser tab, in one place.
@@ -143,6 +144,36 @@ export function refreshAccessToken(): Promise<string | null> {
     }
   })();
   return refreshing;
+}
+
+/**
+ * Where the browser goes to sign in with Google. A full page visit, not a
+ * fetch: Google shows its own sign-in page, then sends the browser back to the
+ * API, which sets the refresh cookie and opens /login/google in the web app.
+ */
+export const GOOGLE_LOGIN_URL = `${API_URL}/auth/google/login`;
+
+let providers: Promise<AuthProviders> | null = null;
+
+/**
+ * Which other ways to sign in are on (GET /auth/providers). Only an answer is
+ * kept for the page load. When the API cannot be reached (for example while
+ * it starts on the cloud), nothing extra is shown, and the next login or
+ * sign-up page asks again.
+ */
+export function authProviders(): Promise<AuthProviders> {
+  providers ??= fetch(`${API_URL}/auth/providers`)
+    .then((response) => {
+      if (!response.ok) {
+        throw new Error(`GET /auth/providers answered ${response.status}`);
+      }
+      return response.json() as Promise<AuthProviders>;
+    })
+    .catch(() => {
+      providers = null;
+      return { google: false };
+    });
+  return providers;
 }
 
 /** After a page reload: true when the refresh cookie still signs this tab in. */

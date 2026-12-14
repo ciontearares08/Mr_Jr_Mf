@@ -1,9 +1,16 @@
-import { BrowserRouter, Routes, Route, Navigate, Outlet } from "react-router-dom";
+import {
+  BrowserRouter,
+  Routes,
+  Route,
+  Navigate,
+  Outlet,
+} from "react-router-dom";
 import { lazy, Suspense } from "react";
 import MainLayout from "./components/MainLayout";
 import Landing from "./pages/Landing";
 import Login from "./pages/Login";
 import Signup from "./pages/Signup";
+import GoogleDone from "./pages/GoogleDone";
 import Help from "./pages/Help";
 import EmptyStart from "./pages/EmptyStart";
 import { Spinner } from "@/components/ui/spinner";
@@ -37,6 +44,9 @@ export default function App() {
               </GuestOnly>
             }
           />
+          {/* After Google sign-in (pages/GoogleDone.tsx). Not GuestOnly: the
+              user is signed in by the time this page opens */}
+          <Route path="/login/google" element={<GoogleDone />} />
           <Route
             path="/signup"
             element={
