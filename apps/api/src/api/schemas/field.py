@@ -36,6 +36,14 @@ class FieldUpdate(BaseModel):
         default=None, description="Let APSIM pick the day. Leave out with a date"
     )
 
+    @field_validator("name", mode="before")
+    @classmethod
+    def name_is_not_null(cls, value: object) -> object:
+        # Leave the name out to keep it. A field always has a name.
+        if value is None:
+            raise ValueError("The name cannot be null")
+        return value
+
     @model_validator(mode="after")
     def cannot_have_both_sowing_date_and_window(self) -> Self:
         if self.sowing_date is not None and self.sowing_window is not None:

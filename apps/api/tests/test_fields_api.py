@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from api.db.models.field import Field
 from api.db.models.field_member import FieldMember, FieldRole
+from api.db.models.simulation import SimulationRun
 
 SQUARE = [
     [10.38, 55.40],
@@ -138,6 +139,50 @@ def test_the_owner_can_update_field_name_and_sowing_date(
     assert body["sowing_date"] == "2026-09-20"
     assert body["sowing_window"] is None
     assert body["role"] == "owner"
+
+
+def runs_of(db: Session, field_id: int) -> set[str]:
+    hashes = db.scalars(
+        select(SimulationRun.inputs_hash).where(SimulationRun.field_id == field_id)
+    )
+    return set(hashes)
+
+
+def test_a_new_sowing_date_queues_a_new_job(
+    client: TestClient, db: Session, owner: dict[str, str], field_id: int
+) -> None:
+    before = runs_of(db, field_id)
+
+    response = client.patch(
+        f"/fields/{field_id}", json={"sowing_date": "2026-09-20"}, headers=owner
+    )
+
+    assert response.status_code == 200
+    db.expire_all()
+    after = runs_of(db, field_id)
+    assert after - before, "no new job"
+
+
+def test_a_new_name_queues_no_job(
+    client: TestClient, db: Session, owner: dict[str, str], field_id: int
+) -> None:
+    before = runs_of(db, field_id)
+
+    response = client.patch(
+        f"/fields/{field_id}", json={"name": "South field"}, headers=owner
+    )
+
+    assert response.status_code == 200
+    db.expire_all()
+    assert runs_of(db, field_id) == before
+
+
+def test_patch_rejects_a_null_name_with_422(
+    client: TestClient, owner: dict[str, str], field_id: int
+) -> None:
+    response = client.patch(f"/fields/{field_id}", json={"name": None}, headers=owner)
+
+    assert response.status_code == 422
 
 
 def test_the_owner_can_switch_back_to_sowing_window(

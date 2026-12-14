@@ -114,8 +114,9 @@ def update_field(
         sowing_changed = True
 
     if sowing_changed:
-        # TODO(S3-02): queue a rerun
-        pass
+        # The pages show the job for the current inputs, so a new sowing needs
+        # a new job. A job with the same inputs is reused (see api.jobs.queue).
+        queue_field_job(db, field, get_demo_date(db))
 
     result = to_read(field, role)
     db.commit()
