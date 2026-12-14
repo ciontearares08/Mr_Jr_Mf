@@ -1,8 +1,10 @@
-"""Alert rules for soil water (S5-38): soil water low and waterlogging.
+"""Alert rules: soil water low and waterlogging (S5-38), and a sensitive
+stage ahead (S5-41).
 
-Each rule looks at the demo date and the next 13 days, and returns at most one
-alert per dry or wet period, so the overview shows one card per problem.
-S6-31 stores what the rules return.
+Each rule looks at the demo date and the next 13 days. The soil water rules
+return at most one alert per dry or wet period, so the overview shows one card
+per problem. S6-31 stores what the rules return, and api.alerts.texts turns it
+into text for the farmer.
 """
 
 from __future__ import annotations
@@ -10,8 +12,9 @@ from __future__ import annotations
 import datetime
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
+from api.schemas.common import DateRange
 from api.schemas.overview import AlertSeverity
 from api.schemas.timeline import TimelineDay
 
@@ -31,12 +34,28 @@ WATERLOGGING_LAYERS = 3
 WATERLOGGING_MIN_DAYS = 3
 
 
+# The stages from DoubleRidge to Anthesis in stages.json, in season order.
+# Stress in this period hurts the yield most. Tillering also lies between them
+# but is not a sensitive stage, so it opens no alert.
+SENSITIVE_STAGES = (
+    "DoubleRidge",
+    "MaximumSpikeletPrimordia",
+    "StemExtension",
+    "FlagLeafAppearance",
+    "Booting",
+    "HeadEmergence",
+    "Anthesis",
+)
+
+
 class AlertDict(TypedDict):
     type: str
     severity: AlertSeverity
     start_date: datetime.date
     end_date: datetime.date
     value: float
+    # Only for sensitive_stage: the stage code from stages.json
+    stage: NotRequired[str]
 
 
 @dataclass(frozen=True)
@@ -148,3 +167,30 @@ def waterlogging(
     close_streak()
 
     return alerts
+
+
+def sensitive_stage_ahead(
+    stages: dict[str, DateRange],
+    demo_date: datetime.date,
+) -> AlertDict | None:
+    """An alert when a sensitive stage is expected in the window.
+
+    `stages` is the date range of each stage across the ensemble runs, by stage
+    code. A stage counts when its median date is in the window. When several
+    stages count, the first in the season wins. The alert runs from the
+    earliest to the latest run, and its value is the days from the demo date
+    to the median. None when no stage is near.
+    """
+    for code in SENSITIVE_STAGES:
+        dates = stages.get(code)
+        if dates is None or not _in_window(dates.median, demo_date):
+            continue
+        return {
+            "type": "sensitive_stage",
+            "severity": AlertSeverity.warning,
+            "stage": code,
+            "start_date": dates.min,
+            "end_date": dates.max,
+            "value": (dates.median - demo_date).days,
+        }
+    return None
