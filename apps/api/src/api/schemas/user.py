@@ -34,6 +34,9 @@ class UserRead(BaseModel):
 
     id: UUID
     email: str
+    is_presenter: bool = Field(
+        description="Only a presenter can move the demo date (PUT /settings/demo-date)"
+    )
     created_at: datetime
     # False for a user who only signs in with Google, so the web app can hide
     # the forms that ask for the current password
