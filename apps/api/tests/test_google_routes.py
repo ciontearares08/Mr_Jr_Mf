@@ -61,7 +61,10 @@ def google(monkeypatch: pytest.MonkeyPatch) -> FakeGoogle:
     fake = FakeGoogle()
     monkeypatch.setattr(google_login, "GOOGLE_ENABLED", True)
     monkeypatch.setattr(google_login, "APP_URL", APP_URL)
-    monkeypatch.setattr(google_login, "GOOGLE_REDIRECT_URI", "http://cb.test")
+    # On the test client's own address, like the one address on the cloud
+    monkeypatch.setattr(
+        google_login, "GOOGLE_REDIRECT_URI", "https://testserver/auth/google/callback"
+    )
     monkeypatch.setattr(google_login, "oauth", SimpleNamespace(google=fake))
     return fake
 
@@ -101,11 +104,76 @@ def test_login_sends_the_browser_to_google(
     assert "prompt=select_account" in response.headers["location"]
 
 
-def test_login_has_the_password_login_limit(
+def test_login_on_another_address_continues_on_the_callback_address(
     client: TestClient, google: FakeGoogle
 ) -> None:
+    other = TestClient(app, base_url="https://agri-api-x-lz.a.run.app")
+
+    response = other.get("/auth/google/login", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert (
+        response.headers["location"] == "https://testserver/auth/google/login?moved=1"
+    )
+    # Continuing there goes to Google, with the sign-in cookie on that address
+    moved = client.get(response.headers["location"], follow_redirects=False)
+    assert moved.headers["location"].startswith("https://accounts.google.com/")
+
+
+def test_a_moved_login_goes_to_google_even_on_another_address(
+    client: TestClient, google: FakeGoogle
+) -> None:
+    # If a proxy ever changed the address, there is no endless loop
+    other = TestClient(app, base_url="https://agri-api-x-lz.a.run.app")
+
+    response = other.get("/auth/google/login?moved=1", follow_redirects=False)
+
+    assert response.headers["location"].startswith("https://accounts.google.com/")
+
+
+def test_the_login_uri_is_on_the_callback_address(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        google_login,
+        "GOOGLE_REDIRECT_URI",
+        "https://agri-api-1.europe-north1.run.app/api/auth/google/callback",
+    )
+
+    assert (
+        google_login.login_uri()
+        == "https://agri-api-1.europe-north1.run.app/api/auth/google/login"
+    )
+    assert google_login.on_callback_address("AGRI-API-1.europe-north1.run.app")
+    assert not google_login.on_callback_address("agri-api-x-lz.a.run.app")
+
+
+def test_login_is_rate_limited(client: TestClient, google: FakeGoogle) -> None:
     for _ in range(30):
         client.get("/auth/google/login", follow_redirects=False)
+
+    response = client.get("/auth/google/login", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.headers["location"] == f"{APP_URL}/login?error=google"
+
+
+def test_google_clicks_do_not_use_up_the_password_login_limit(
+    client: TestClient, google: FakeGoogle
+) -> None:
+    for _ in range(31):
+        client.get("/auth/google/login", follow_redirects=False)
+
+    assert auth.LOGIN_ATTEMPTS_PER_IP.retry_after("testclient") is None
+
+
+def test_login_goes_back_to_the_login_page_when_google_is_unreachable(
+    client: TestClient, google: FakeGoogle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def unreachable(*args: object, **kwargs: object) -> None:
+        raise OSError("Google's discovery document could not be loaded")
+
+    monkeypatch.setattr(google, "authorize_redirect", unreachable)
 
     response = client.get("/auth/google/login", follow_redirects=False)
 
