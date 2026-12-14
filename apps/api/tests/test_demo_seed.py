@@ -23,6 +23,7 @@ from api.db.demo_seed import (
 from api.db.models import AppSetting, AuthSession, Field, FieldMember, FieldRole, User
 from api.db.models.simulation import RunStatus, SimulationRun
 from api.routers.auth import authenticate_user, start_session
+from api.weather.ensemble import ENSEMBLE_SEASONS
 from api.weather.grid import cell_for_geometry, is_inside_dmi_grid
 
 PRESENTER_PASSWORD = "presenter password 1"
@@ -131,7 +132,9 @@ def test_a_failed_job_is_queued_again(db: Session) -> None:
 
     demo_seed(db)
 
-    assert count(db, SimulationRun) == runs_before + len(field_ids)
+    assert count(db, SimulationRun) == runs_before + len(field_ids) * len(
+        ENSEMBLE_SEASONS
+    )
 
 
 def test_the_users_can_log_in(db: Session) -> None:
@@ -200,7 +203,7 @@ def test_new_inputs_queue_a_new_job_while_the_old_one_is_queued(
 
     demo_seed(db)
 
-    assert count(db, SimulationRun) == runs_before + len(FIELDS)
+    assert count(db, SimulationRun) == runs_before + len(FIELDS) * len(ENSEMBLE_SEASONS)
 
 
 def test_main_reports_a_missing_demo_date_without_a_traceback(

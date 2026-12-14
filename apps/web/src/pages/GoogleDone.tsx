@@ -1,9 +1,23 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
+import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { pathAfterLogin } from "@/services/afterLogin";
 import { restoreSession } from "@/services/auth";
+
+// Wait before the second try of the refresh cookie
+const RETRY_DELAY_MS = 1000;
+
+/**
+ * True when the refresh cookie signs this tab in. Tries twice, so one server
+ * or network error right after Google does not lose a sign-in that worked.
+ */
+async function restoreAfterGoogle(): Promise<boolean> {
+  if (await restoreSession()) return true;
+  await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+  return restoreSession();
+}
 
 /**
  * Where the API sends the browser after a Google sign-in worked
@@ -17,11 +31,13 @@ import { restoreSession } from "@/services/auth";
 export default function GoogleDone() {
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
+  // Changing it runs the effect again (the Retry button)
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      if (!(await restoreSession())) {
+      if (!(await restoreAfterGoogle())) {
         // No valid cookie: someone opened this page without signing in
         if (!cancelled) navigate("/login?error=google", { replace: true });
         return;
@@ -31,28 +47,29 @@ export default function GoogleDone() {
         if (!cancelled) navigate(path, { replace: true });
       } catch {
         if (!cancelled) {
-          setError(
-            "You are logged in, but your fields could not be loaded. Try again.",
-          );
+          setError("You are logged in, but your fields could not be loaded.");
         }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [navigate]);
+  }, [navigate, attempt]);
+
+  function retry() {
+    setError(null);
+    setAttempt((n) => n + 1);
+  }
 
   if (error) {
     return (
-      <div className="flex min-h-50 flex-col items-center justify-center gap-2">
+      <div className="flex min-h-50 flex-col items-center justify-center gap-3">
         <p className="text-sm text-destructive" role="alert">
           {error}
         </p>
-        <Link
-          to="/start"
-          className="text-sm underline-offset-4 hover:underline"
-        >
-          Go to the start page
+        <Button onClick={retry}>Try again</Button>
+        <Link to="/" className="text-sm underline-offset-4 hover:underline">
+          Go to the home page
         </Link>
       </div>
     );
