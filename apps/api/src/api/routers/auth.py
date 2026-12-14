@@ -12,6 +12,7 @@ Every signed-in device has one AuthSession row. The device holds two tokens:
 """
 
 import hashlib
+import logging
 import os
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -29,6 +30,7 @@ from fastapi import (
     Response,
     status,
 )
+from fastapi.responses import RedirectResponse
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from jwt.exceptions import InvalidTokenError
 from psycopg.errors import UniqueViolation
@@ -36,22 +38,29 @@ from pwdlib import PasswordHash
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
+from api import google_login
+from api.auth import email_verification
 from api.db.models.auth_session import AuthSession
+from api.db.models.oauth_account import OAuthAccount
 from api.db.models.user import User
 from api.db.session import get_db
 from api.rate_limit import RateLimiter, check
 from api.schemas.user import (
-    EmailChange,
+    AuthProviders,
     PasswordChange,
     Token,
     UserCreate,
     UserRead,
+    VerifyEmailRequest,
+    VerifyEmailResult,
     normalize_email,
 )
 
 # ROUTER SETUP
 router = APIRouter(prefix="/auth", tags=["auth"])
+logger = logging.getLogger(__name__)
 
 # AUTH DEFAULTS
 JWT_SECRET_KEY = os.environ["JWT_SECRET_KEY"]
@@ -68,6 +77,12 @@ SESSION_LIFETIME = timedelta(days=30)
 LOGIN_FAILURES_PER_EMAIL = RateLimiter(limit=10, window_seconds=15 * 60)
 LOGIN_ATTEMPTS_PER_IP = RateLimiter(limit=30, window_seconds=5 * 60)
 SIGNUPS_PER_IP = RateLimiter(limit=10, window_seconds=60 * 60)
+# Its own count, so many Google clicks from one office address cannot block
+# the password logins from there
+GOOGLE_LOGINS_PER_IP = RateLimiter(limit=30, window_seconds=5 * 60)
+# Each confirmation email counts against the daily limit of the email service
+# (300 on the free Brevo plan), so a user can only ask for a few more (S9-04)
+VERIFY_EMAILS_PER_USER = RateLimiter(limit=3, window_seconds=60 * 60)
 
 REFRESH_COOKIE_NAME = "refresh_token"
 # The browser only sends the cookie to /auth/*, not with every API request.
@@ -99,7 +114,12 @@ def hash_password(password: str) -> str:
     return password_hasher.hash(password)
 
 
-def verify_password(password: str, stored_hash: str) -> bool:
+def verify_password(password: str, stored_hash: str | None) -> bool:
+    """False for a user without a password (Google only), after the same work."""
+    if stored_hash is None:
+        # Hash anyway, so the response time does not show the user has no password
+        password_hasher.verify(password, DUMMY_HASH)
+        return False
     return password_hasher.verify(password, stored_hash)
 
 
@@ -303,6 +323,12 @@ def get_current_user(
 
 
 def check_current_password(user: User, password: str) -> None:
+    if user.password_hash is None:
+        # A Google-only user has no current password to confirm the change with
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This account signs in with Google and has no password",
+        )
     if not verify_password(password, user.password_hash):
         # 400, not 401: a 401 would make the frontend think it was signed out
         raise HTTPException(
@@ -349,8 +375,23 @@ def get_signing_out_session(
     return auth_session
 
 
+def get_verified_user(user: Annotated[User, Depends(get_current_user)]) -> User:
+    """The current user, if they confirmed their email address (S9-04).
+
+    For routes that trust the address, like joining a field with a code
+    (S6-33), which checks it against the owner's list.
+    """
+    if user.email_verified_at is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Please confirm your email address first",
+        )
+    return user
+
+
 CurrentSession = Annotated[AuthSession, Depends(get_current_session)]
 CurrentUser = Annotated[User, Depends(get_current_user)]
+VerifiedUser = Annotated[User, Depends(get_verified_user)]
 SigningOutSession = Annotated[AuthSession, Depends(get_signing_out_session)]
 
 
@@ -388,15 +429,80 @@ def email_key(raw_email: str) -> str:
 def register_user(data: UserCreate, request: Request, db: DbSession) -> UserRead:
     check(SIGNUPS_PER_IP.acquire(client_ip(request)))
 
-    user = User(
-        email=data.email,
-        password_hash=hash_password(data.password),
-    )
-    db.add(user)
+    user = abandoned_account(data.email, db)
+    if user is not None:
+        take_over_account(user, data.password, db)
+    else:
+        user = User(
+            email=data.email,
+            password_hash=hash_password(data.password),
+        )
+        db.add(user)
     commit_unique_email(db)
     db.refresh(user)
+    # Inside the request, see send_verification_email. A failed email does not
+    # fail the registration: the user can ask for it again.
+    email_verification.send_verification_email(user)
 
     return UserRead.model_validate(user)
+
+
+def abandoned_account(email: str, db: Session) -> User | None:
+    """The account with this email, if nobody confirmed it within the life of
+    the confirmation link (24 hours).
+
+    Whoever registered it could not open the link, so the address may not be
+    theirs. Without this, anyone could register someone else's address and
+    block that person from ever signing up with a password. The row is locked,
+    so two registrations at the same moment cannot both take it over.
+    """
+    cutoff = datetime.now(UTC) - email_verification.TOKEN_LIFETIME
+    return db.scalar(
+        select(User)
+        .where(
+            User.email == email,
+            User.email_verified_at.is_(None),
+            User.created_at < cutoff,
+        )
+        .with_for_update()
+    )
+
+
+def take_over_account(user: User, password: str, db: Session) -> None:
+    """Give an abandoned account to the person who registers its address now.
+
+    An unconfirmed account cannot create a field (VerifiedUser on the route),
+    so it has no fields to hand over. Whoever registered it before loses every
+    way in:
+    the password, the sessions and any Google link. Does not commit.
+    """
+    user.password_hash = hash_password(password)
+    db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
+    db.execute(delete(OAuthAccount).where(OAuthAccount.user_id == user.id))
+
+
+@router.post("/verify-email", response_model=VerifyEmailResult)
+def verify_email(data: VerifyEmailRequest, db: DbSession) -> VerifyEmailResult:
+    """Confirm the address with the token from the link in the email.
+
+    The link opens the web app's /email-verified page, and its Confirm button
+    calls this. Not a GET on the link itself, because mail scanners open links
+    on their own and would confirm an address that nobody checked. Needs no
+    sign-in, because the token proves that the user got the email.
+    """
+    result = email_verification.confirm_email(data.token, db)
+    return VerifyEmailResult(result=result.value)
+
+
+@router.post("/verify-email/resend", status_code=status.HTTP_204_NO_CONTENT)
+def resend_verification_email(user: CurrentUser) -> None:
+    if user.email_verified_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Your email address is already confirmed",
+        )
+    check(VERIFY_EMAILS_PER_USER.acquire(str(user.id)))
+    email_verification.send_verification_email(user)
 
 
 @router.post("/token", response_model=Token)
@@ -512,17 +618,6 @@ def read_current_user(user: CurrentUser) -> UserRead:
     return UserRead.model_validate(user)
 
 
-@router.patch("/email", response_model=UserRead)
-def change_email(data: EmailChange, user: CurrentUser, db: DbSession) -> UserRead:
-    check_current_password(user, data.current_password)
-
-    user.email = data.email
-    commit_unique_email(db)
-    db.refresh(user)
-
-    return UserRead.model_validate(user)
-
-
 @router.patch("/password", status_code=status.HTTP_204_NO_CONTENT)
 def change_password(
     data: PasswordChange, auth_session: CurrentSession, db: DbSession
@@ -546,3 +641,109 @@ def change_password(
         )
     )
     db.commit()
+
+
+# SIGN IN WITH GOOGLE (see api/google_login.py)
+
+
+def require_google() -> None:
+    if not google_login.GOOGLE_ENABLED:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+
+
+def google_failed() -> RedirectResponse:
+    """Back to the login page, which shows that Google sign-in did not work."""
+    return RedirectResponse(
+        f"{google_login.APP_URL}/login?error=google",
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
+
+
+@router.get("/providers", response_model=AuthProviders)
+def auth_providers() -> AuthProviders:
+    """Which other ways to sign in are on, so the web app only shows those."""
+    return AuthProviders(google=google_login.GOOGLE_ENABLED)
+
+
+@router.get("/google/login", include_in_schema=False)
+async def google_login_start(request: Request) -> RedirectResponse:
+    """Send the browser to Google's sign-in page."""
+    require_google()
+    # Started on another address of the site: continue on the address Google
+    # sends back to, or the callback would not get the sign-in cookie set
+    # below. ?moved stops a loop if a proxy ever changed the address.
+    if (
+        not google_login.on_callback_address(request.url.netloc)
+        and "moved" not in request.query_params
+    ):
+        return RedirectResponse(
+            f"{google_login.login_uri()}?moved=1",
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+    # A redirect, not a 429, because the user clicked a link and would
+    # otherwise see raw JSON
+    if GOOGLE_LOGINS_PER_IP.acquire(client_ip(request)) is not None:
+        return google_failed()
+    try:
+        return await google_login.oauth.google.authorize_redirect(
+            request,
+            google_login.GOOGLE_REDIRECT_URI,
+            # Always show Google's account chooser, so a shared computer does
+            # not silently sign in as the last Google account used here
+            prompt="select_account",
+        )
+    except Exception:
+        # Google's discovery document could not be loaded (Google or the
+        # network is down): the login page, not a raw 500
+        logger.warning("Could not start the Google sign-in", exc_info=True)
+        return google_failed()
+
+
+@router.get("/google/callback", include_in_schema=False)
+async def google_login_callback(
+    request: Request,
+    db: DbSession,
+    refresh_token: Annotated[str | None, Cookie(alias=REFRESH_COOKIE_NAME)] = None,
+) -> RedirectResponse:
+    """Google sends the browser back here after the user signed in or cancelled.
+
+    Authlib checks the state value, swaps the code for tokens and checks the
+    ID token (signature, issuer, audience, expiry, nonce). Then the user is
+    signed in exactly as after a password login: a new session, and the
+    refresh cookie. The web app picks the session up from the cookie, so no
+    token ever goes in a URL.
+    """
+    require_google()
+    try:
+        token = await google_login.oauth.google.authorize_access_token(request)
+        claims = token.get("userinfo") or {}
+        user = await run_in_threadpool(google_login.user_for_google, claims, db)
+    except Exception:
+        # Cancelled at Google, an old or forged callback, a token that fails a
+        # check, or Google unreachable: in every case nobody is signed in.
+        # The reason only goes to the log, never to the browser.
+        logger.warning("Google sign-in failed", exc_info=True)
+        return google_failed()
+    # The database work runs in a thread, like in the other (sync) routes
+    return await run_in_threadpool(sign_in_after_google, user, refresh_token, db)
+
+
+def sign_in_after_google(
+    user: User, refresh_token: str | None, db: Session
+) -> RedirectResponse:
+    """Start a session as /auth/token does, and send the browser to the app."""
+    # The new cookie replaces the old one, so end the session of the old cookie
+    old_session = session_for_refresh_cookie(refresh_token, db)
+    if old_session is not None:
+        db.delete(old_session)
+    auth_session, cookie_value = start_session(user.id, db)
+
+    # A page of the web app that picks the session up from the cookie and then
+    # goes where a password login goes (the newest field, or /start)
+    response = RedirectResponse(
+        f"{google_login.APP_URL}/login/google",
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    set_refresh_cookie(response, cookie_value, auth_session.expires_at)
+    return response

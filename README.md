@@ -107,6 +107,30 @@ If the pull changed `deploy/gcp/setup.sh` or `config.sh`, run `bash deploy/gcp/s
 
 Run `bash deploy/gcp/seed.sh` the day before a demo, never during it. The first time, it asks for the two demo passwords (at least 12 characters) and stores them in Secret Manager. It creates the presenter, the farmer and two fields, and queues their jobs. Wait until both jobs are `done`. The first job in each DMI cell downloads years of weather, so this takes several minutes.
 
+## Google sign-in
+
+"Sign in with Google" is off on the cloud until you turn it on once. It needs the API and web code of PRs #79 and #80.
+
+1. Run the script. It prints the redirect URI to enter in the Cloud console, explains where to make the OAuth client, then asks for its client ID and secret. It stores them in Secret Manager with a random key for the sign-in cookie:
+   ```bash
+   bash deploy/gcp/google-login.sh
+   ```
+2. Deploy again. `deploy.sh` sees the three secrets and turns Google sign-in on. It prints `Google sign-in on` in step 4:
+   ```bash
+   bash deploy/gcp/deploy.sh
+   ```
+3. Open the app link, then Login with Google. The button only shows when Google sign-in is on.
+
+While the app's audience in the Cloud console is "Testing", only the Google accounts listed as test users can sign in. Everyone else gets an error from Google. Add the examiners' and the team's accounts there before the exam, or publish the app.
+
+A Cloud Run service can also answer on a second `run.app` address. A Google sign-in started there is moved to the address that `deploy.sh` prints, which is the one registered with Google, so share that one.
+
+To turn Google sign-in off again, deploy without it first, then delete the three secrets. The other way round, a cold start of the running site would fail, because it still reads them:
+```bash
+GOOGLE_SIGN_IN=off bash deploy/gcp/deploy.sh
+for s in google-client-id google-client-secret session-secret-key; do gcloud secrets delete "$s" --quiet; done
+```
+
 ## Check that it works
 
 ```bash
@@ -127,6 +151,8 @@ The secrets are in Secret Manager, not in the repo:
 | `app-db-password` | The `agri-db-user` job, which gives `agri_app` this password | `setup.sh`, the same password as in `database-url-app` |
 | `jwt-secret-key` | Site, demo seed | `setup.sh`, random |
 | `demo-presenter-password`, `demo-farmer-password` | Demo seed | `seed.sh`, typed at a hidden prompt |
+| `google-client-id`, `google-client-secret` | Site, for Google sign-in | `google-login.sh`, copied from the OAuth client in the Cloud console (the secret at a hidden prompt) |
+| `session-secret-key` | Site: signs the short cookie between the redirect to Google and the callback | `google-login.sh`, random |
 
 Each secret can only be read by the service accounts that use it. The scripts pass secrets through pipes, never as command-line arguments, because gcloud writes every argument to its log files. `gcloud info --format='value(logs.logs_dir)'` shows where they are. Keep it that way when you add a secret.
 
