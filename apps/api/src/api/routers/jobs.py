@@ -13,11 +13,11 @@ from sqlalchemy import func, select
 
 from api.auth.permissions import require_role
 from api.db.models.field_member import FieldRole
-from api.db.models.simulation import SimulationRun
+from api.db.models.simulation import SimulationDaily, SimulationRun
 from api.jobs.field_jobs import queue_field_job
 from api.jobs.status import demo_date_of, finished_at, job_error, job_status
 from api.routers.auth import CurrentUser, DbSession
-from api.schemas.job import JobRead, JobSummary
+from api.schemas.job import JobRead, JobStatus, JobSummary, RunRead
 from api.settings import get_demo_date
 
 router = APIRouter(tags=["jobs"])
@@ -39,6 +39,17 @@ def runs_of_jobs(
     return runs
 
 
+def final_yields(db: DbSession, run_ids: Sequence[int]) -> dict[int, float | None]:
+    """The grain yield on the last stored day of each run, like the overview."""
+    rows = db.execute(
+        select(SimulationDaily.run_id, SimulationDaily.grain_yield)
+        .where(SimulationDaily.run_id.in_(run_ids))
+        .distinct(SimulationDaily.run_id)
+        .order_by(SimulationDaily.run_id, SimulationDaily.date.desc())
+    )
+    return {run_id: grain_yield for run_id, grain_yield in rows}
+
+
 @router.get("/jobs/{job_id}", response_model=JobRead)
 def read_job(job_id: uuid.UUID, user: CurrentUser, db: DbSession) -> JobRead:
     runs = runs_of_jobs(db, [job_id])[job_id]
@@ -57,7 +68,25 @@ def read_job(job_id: uuid.UUID, user: CurrentUser, db: DbSession) -> JobRead:
         error=job_error(runs),
         created_at=min(run.created_at for run in runs),
         finished_at=finished_at(runs),
+        runs=run_reads(db, runs),
     )
+
+
+def run_reads(db: DbSession, runs: Sequence[SimulationRun]) -> list[RunRead]:
+    """The per-run summary for the technical page (S6-39)."""
+    yields = final_yields(db, [run.id for run in runs])
+    return [
+        RunRead(
+            season=run.season,
+            status=JobStatus(run.status.value),
+            sowing_date=run.sowing_date,
+            final_yield=yields.get(run.id),
+            runtime_ms=run.runtime_ms,
+            error=run.error,
+            finished_at=run.finished_at,
+        )
+        for run in runs
+    ]
 
 
 @router.post("/fields/{field_id}/jobs", response_model=JobRead)

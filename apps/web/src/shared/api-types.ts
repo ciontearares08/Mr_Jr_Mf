@@ -784,6 +784,11 @@ export interface components {
              * @description When the last run finished, None while the job is not finished
              */
             finished_at: string | null;
+            /**
+             * Runs
+             * @description The runs of the job, one per season
+             */
+            runs: components["schemas"]["RunRead"][];
         };
         /**
          * JobStatus
@@ -941,6 +946,40 @@ export interface components {
          * @enum {string}
          */
         Rating: "worst" | "poor" | "fair" | "good" | "great";
+        /**
+         * RunRead
+         * @description One run of a job: the field inputs with one past weather season.
+         */
+        RunRead: {
+            /**
+             * Season
+             * @description The past weather season, for example "2018/19"
+             */
+            season: string;
+            status: components["schemas"]["JobStatus"];
+            /**
+             * Sowing Date
+             * @description The day APSIM sowed, None until the run is done
+             */
+            sowing_date: string | null;
+            /**
+             * Final Yield
+             * @description Grain yield in kg/ha on the last simulated day, None without results
+             */
+            final_yield: number | null;
+            /**
+             * Runtime Ms
+             * @description How long the APSIM run took, None until it finished
+             */
+            runtime_ms: number | null;
+            /**
+             * Error
+             * @description Why the run failed, None unless failed
+             */
+            error: string | null;
+            /** Finished At */
+            finished_at: string | null;
+        };
         /** Satellite */
         Satellite: {
             /**
