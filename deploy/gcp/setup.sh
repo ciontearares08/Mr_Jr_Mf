@@ -111,11 +111,8 @@ if ! gcloud secrets describe "${SECRET_JWT}" >/dev/null 2>&1; then
     openssl rand -hex 32 | tr -d '\n' |
         gcloud secrets create "${SECRET_JWT}" --replication-policy=automatic --data-file=-
 fi
-# The Copernicus key arrives with S6-37. Create it the same way then, typing
-# the key at the prompt (read -s does not show it and keeps it out of history):
-#   read -rs -p "Copernicus key: " key && printf '%s' "$key" |
-#     gcloud secrets create copernicus-key --replication-policy=automatic --data-file=- && unset key
-# then give only the service account that uses it access, as below.
+# The two Copernicus secrets (S6-37) come from copernicus.sh, because the OAuth
+# client is made by hand in the Copernicus Data Space.
 
 echo "5. Service accounts"
 for sa in "${API_SA}" "${WORKER_SA}" "${SIM_SA}" "${MIGRATE_SA}"; do

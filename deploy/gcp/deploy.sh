@@ -8,6 +8,8 @@
 # GOOGLE_SIGN_IN=off bash deploy/gcp/deploy.sh deploys without it.
 # The confirmation emails are on when email.sh has stored its secrets.
 # EMAIL=off bash deploy/gcp/deploy.sh deploys without them.
+# The Sentinel-2 downloads are on when copernicus.sh has stored its secrets.
+# SENTINEL2=off bash deploy/gcp/deploy.sh deploys without them.
 #
 # The images are built by Cloud Build, so nothing is built or pushed from your
 # machine. Each deploy tags the images with the current git commit.
@@ -172,6 +174,26 @@ elif [[ ${email_secrets} -gt 0 ]]; then
     echo "   Warning: emails stay off, a secret is missing. Run: bash deploy/gcp/email.sh" >&2
 else
     echo "   Emails off (run email.sh to turn them on)"
+fi
+# Sentinel-2 downloads (S6-37), once copernicus.sh has stored its secrets.
+# Without them the site still runs and shows the indices that are stored.
+# SENTINEL2=off deploys without them, so the secrets can then be deleted
+# without breaking the running revision, which still reads them.
+copernicus_secrets=0
+for secret in "${SECRET_COPERNICUS_CLIENT_ID}" "${SECRET_COPERNICUS_CLIENT_SECRET}"; do
+    if secret_usable "${secret}"; then
+        copernicus_secrets=$((copernicus_secrets + 1))
+    fi
+done
+if [[ "${SENTINEL2:-on}" == "off" ]]; then
+    echo "   Sentinel-2 downloads off (SENTINEL2=off)"
+elif [[ ${copernicus_secrets} -eq 2 ]]; then
+    echo "   Sentinel-2 downloads on"
+    site_secrets="${site_secrets},COPERNICUS_CLIENT_ID=${SECRET_COPERNICUS_CLIENT_ID}:latest,COPERNICUS_CLIENT_SECRET=${SECRET_COPERNICUS_CLIENT_SECRET}:latest"
+elif [[ ${copernicus_secrets} -eq 1 ]]; then
+    echo "   Warning: Sentinel-2 downloads stay off, a secret is missing. Run: bash deploy/gcp/copernicus.sh" >&2
+else
+    echo "   Sentinel-2 downloads off (run copernicus.sh to turn them on)"
 fi
 gcloud run deploy "${API_SERVICE}" \
     --image="${API_IMAGE}" \

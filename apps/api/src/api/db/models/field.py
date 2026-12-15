@@ -36,6 +36,10 @@ class Field(Base):
     sowing_window_start: Mapped[datetime.date | None] = mapped_column(Date)
     sowing_window_end: Mapped[datetime.date | None] = mapped_column(Date)
     recommended_sowing_date: Mapped[datetime.date | None] = mapped_column(Date)
+    # The days that Sentinel-2 images were asked for, as one range without gaps
+    # (S6-37, see api.satellite.store). None until the first request.
+    satellite_checked_from: Mapped[datetime.date | None] = mapped_column(Date)
+    satellite_checked_until: Mapped[datetime.date | None] = mapped_column(Date)
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

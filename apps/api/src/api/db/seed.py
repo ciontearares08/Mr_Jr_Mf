@@ -20,13 +20,13 @@ import datetime as dt
 import sys
 from dataclasses import dataclass
 
-from geoalchemy2.shape import from_shape
+from geoalchemy2.shape import from_shape, to_shape
 from shapely.geometry import Polygon
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from api.db.dev import NotDevelopment, require_development
-from api.db.models import Field, FieldMember, FieldRole, User
+from api.db.models import Field, FieldMember, FieldRole, SatelliteObservation, User
 from api.db.session import session_local
 from api.geometry import area_ha
 from api.routers.auth import hash_password
@@ -144,6 +144,7 @@ def upsert_field(db: Session, seed_field: SeedField, owner: User) -> Field:
         field = Field()
         db.add(field)
     polygon = Polygon(seed_field.corners)
+    new_outline = field.geom is not None and not to_shape(field.geom).equals(polygon)
     field.name = seed_field.name
     field.geom = from_shape(polygon, srid=4326)
     field.area_ha = area_ha(polygon)
@@ -153,6 +154,21 @@ def upsert_field(db: Session, seed_field: SeedField, owner: User) -> Field:
     field.sowing_date = seed_field.sowing_date
     field.sowing_window_start = seed_field.sowing_window_start
     field.sowing_window_end = seed_field.sowing_window_end
+    if new_outline:
+        # The satellite means belong to the old outline. Without this the new
+        # outline would never be downloaded, because its days count as asked.
+        field.satellite_checked_from = None
+        field.satellite_checked_until = None
+        # Write the new outline first: that locks the field's row, so a
+        # download that is storing means now finishes before the delete below,
+        # and one that comes later sees the new outline and stores nothing
+        # (api.satellite.store).
+        db.flush()
+        db.execute(
+            delete(SatelliteObservation).where(
+                SatelliteObservation.field_id == field.id
+            )
+        )
     db.flush()
     return field
 
