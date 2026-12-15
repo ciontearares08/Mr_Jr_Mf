@@ -221,6 +221,35 @@ def test_a_job_without_sowing_inputs_uses_the_field(db: Session, field: Field) -
     assert sim.requests[0]["sowing_date"] == "2025-09-20"
 
 
+def test_the_sim_gets_the_soil_the_job_was_queued_with(
+    db: Session, field: Field
+) -> None:
+    add_season_weather(db)
+    queue_job(db, field.id, [SEASON], {**INPUTS, "soil_profile": "Jyndevad"})
+    # The soil changes after the job is queued and before it runs
+    field.soil_profile = "Flakkebjerg"
+    db.flush()
+    sim = FakeSim()
+
+    worker.work_once(db, sim)
+
+    assert sim.requests[0]["soil_profile"] == "Jyndevad"
+
+
+def test_a_job_queued_without_a_soil_gets_the_sim_default(
+    db: Session, field: Field
+) -> None:
+    add_season_weather(db)
+    queue_job(db, field.id, [SEASON], INPUTS)
+    field.soil_profile = "Jyndevad"
+    db.flush()
+    sim = FakeSim()
+
+    worker.work_once(db, sim)
+
+    assert sim.requests[0]["soil_profile"] is None
+
+
 def test_a_sim_error_fails_every_run_of_the_job(
     db: Session, field: Field, monkeypatch: pytest.MonkeyPatch
 ) -> None:

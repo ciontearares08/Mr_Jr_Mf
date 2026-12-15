@@ -397,14 +397,18 @@ def simulate_request(db: Session, runs: Sequence[SimulationRun]) -> dict[str, An
     if field.cell_id is None:
         raise JobError("The field has no DMI weather cell.")
 
+    inputs = runs[0].inputs or {}
     point = to_shape(field.geom).representative_point()
     body: dict[str, Any] = {
         "latitude": round(point.y, 6),
         "longitude": round(point.x, 6),
-        "soil_profile": field.soil_profile,
+        # The soil the job was queued with, not the field's current soil, so
+        # the ratings and alerts (api.crop.soils) read the soil the sim used.
+        # A job queued without one gets the sim's default soil.
+        "soil_profile": inputs.get("soil_profile"),
         "members": members(db, field.cell_id, runs),
     }
-    body.update(sowing(runs[0].inputs or {}, field))
+    body.update(sowing(inputs, field))
     return body
 
 
