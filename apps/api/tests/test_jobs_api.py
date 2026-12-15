@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from api.db.models.app_setting import AppSetting
-from api.db.models.simulation import RunStatus, SimulationRun
+from api.db.models.simulation import RunStatus, SimulationDaily, SimulationRun
 from api.results import RESULTS_VERSION
 from api.weather.ensemble import ENSEMBLE_SEASONS
 
@@ -114,6 +114,8 @@ def test_the_job_status_follows_its_runs(
     assert queued.json()["status"] == "queued"
     assert queued.json()["field_id"] == created["id"]
     assert queued.json()["finished_at"] is None
+    # The runs are listed only once the job is done, so polls stay cheap
+    assert queued.json()["runs"] == []
 
     finish(runs_of_job(db, job_id))
     db.flush()
@@ -122,6 +124,50 @@ def test_the_job_status_follows_its_runs(
     assert done["status"] == "done"
     assert done["error"] is None
     assert done["finished_at"] == "2026-11-24T12:00:00Z"
+    assert len(done["runs"]) == len(ENSEMBLE_SEASONS)
+
+
+def test_the_job_lists_its_runs_with_the_final_yield(
+    client: TestClient, created: dict, owner: dict[str, str], db: Session
+) -> None:
+    runs = runs_of_job(db, created["job_id"])
+    finish(runs[1:])
+    finish(runs[:1], RunStatus.failed, "SimError: no output")
+    # Two days for the second run: the yield of the last day counts. The
+    # failed run has a stored day too, but the overview leaves it out.
+    db.add_all(
+        [
+            SimulationDaily(
+                run_id=runs[0].id, date=dt.date(2026, 7, 31), grain_yield=500
+            ),
+            SimulationDaily(
+                run_id=runs[1].id, date=dt.date(2026, 7, 30), grain_yield=1
+            ),
+            SimulationDaily(
+                run_id=runs[1].id, date=dt.date(2026, 7, 31), grain_yield=8123.4
+            ),
+        ]
+    )
+    db.flush()
+
+    job = client.get(f"/jobs/{created['job_id']}", headers=owner).json()
+
+    assert [run["season"] for run in job["runs"]] == [run.season for run in runs]
+    failed, done = job["runs"][0], job["runs"][1]
+    assert failed["status"] == "failed"
+    assert failed["error"] == "SimError: no output"
+    assert failed["final_yield"] is None
+    assert done == {
+        "season": runs[1].season,
+        "status": "done",
+        "sowing_date": "2025-09-20",
+        "final_yield": 8123.4,
+        "runtime_ms": 2400,
+        "error": None,
+        "finished_at": "2026-11-24T12:00:00Z",
+    }
+    # A done run without stored days has no yield
+    assert job["runs"][2]["final_yield"] is None
 
 
 def test_a_failed_job_shows_the_error(
@@ -136,6 +182,7 @@ def test_a_failed_job_shows_the_error(
 
     assert job["status"] == "failed"
     assert job["error"] == "WeatherGapError: 3 days"
+    assert job["runs"] == []
 
 
 def test_a_job_is_404_for_a_user_who_is_not_a_member(

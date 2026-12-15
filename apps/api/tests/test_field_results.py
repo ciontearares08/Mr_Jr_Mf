@@ -544,10 +544,11 @@ def test_the_job_for_the_demo_date_is_shown_after_the_date_moves_back(
     newer_status: RunStatus,
 ) -> None:
     # Job A finished for the demo date
+    job_a = uuid.uuid4()
     add_run(
         db,
         field_id,
-        uuid.uuid4(),
+        job_a,
         final_yield=5000,
         inputs_hash=hash_for(db, field_id, DEMO_DATE),
         created_at=later(1),
@@ -570,6 +571,7 @@ def test_the_job_for_the_demo_date_is_shown_after_the_date_moves_back(
     timeline = client.get(f"/fields/{field_id}/timeline", headers=owner).json()
 
     # Job A is shown and is not stale, even though job B is newer
+    assert data["job_id"] == str(job_a)
     assert data["metrics"]["predicted_yield"]["value"]["median"] == 5000.0
     assert data["stage"]["stale"] is False
     assert data["pending_job"] is None
@@ -711,7 +713,8 @@ def test_a_newer_job_is_pending_while_the_older_results_are_shown(
     status: RunStatus,
     error: str | None,
 ) -> None:
-    add_run(db, field_id, uuid.uuid4(), created_at=later(1))
+    older = uuid.uuid4()
+    add_run(db, field_id, older, created_at=later(1))
     # The presenter moved the demo date, and a job for the new date was queued
     new_date = dt.date(2026, 4, 1)
     db.get(AppSetting, 1).demo_date = new_date
@@ -730,6 +733,7 @@ def test_a_newer_job_is_pending_while_the_older_results_are_shown(
     timeline = client.get(f"/fields/{field_id}/timeline", headers=owner).json()
 
     # The finished job for the old date is still shown, marked stale
+    assert data["job_id"] == str(older)
     assert data["stage"]["stale"] is True
     for pending in (data["pending_job"], timeline["pending_job"]):
         assert pending["id"] == str(newer)

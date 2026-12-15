@@ -1,4 +1,5 @@
 import datetime
+import uuid
 from enum import StrEnum
 from typing import Self
 
@@ -182,6 +183,10 @@ class Satellite(SourceInfo):
 
 class Overview(BaseModel):
     as_of: datetime.date = Field(description="The demo date D")
+    job_id: uuid.UUID | None = Field(
+        default=None,
+        description="The finished job these results are from, None for the stub",
+    )
     field: FieldInfo
     stage: StageInfo
     metrics: Metrics
