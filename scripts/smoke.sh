@@ -7,8 +7,10 @@
 # base-url defaults to http://localhost:8000. The user must exist and have a
 # confirmed email. Without SMOKE_FIELD_ID the script creates a new field
 # called "Smoke test <time>" for that user, and the worker must be running to
-# finish its job. Optional: SMOKE_FIELD_ID (use this field instead),
-# SMOKE_TIMEOUT (seconds to wait for the job, default 600).
+# finish its job. Optional: SMOKE_FIELD_ID (use this field instead: the script
+# reads its overview directly, and waits for its newest job only when the
+# field has no finished job yet), SMOKE_TIMEOUT (seconds to wait for the job,
+# default 600).
 # It prints one line per step and exits non-zero on the first failure.
 set -euo pipefail
 
@@ -22,6 +24,10 @@ for tool in curl jq; do
 done
 if [[ -z "${SMOKE_EMAIL:-}" || -z "${SMOKE_PASSWORD:-}" ]]; then
   echo "FAIL  setup: set SMOKE_EMAIL and SMOKE_PASSWORD for a test user"
+  exit 1
+fi
+if [[ -n "${SMOKE_FIELD_ID:-}" && ! "$SMOKE_FIELD_ID" =~ ^[1-9][0-9]*$ ]]; then
+  echo "FAIL  setup: SMOKE_FIELD_ID must be a positive whole number"
   exit 1
 fi
 
@@ -38,24 +44,50 @@ fail() {
   exit 1
 }
 
-# request STEP METHOD PATH [curl args...]: the body goes to BODY_FILE, and
-# any status other than 2xx fails the step
-request() {
+# fetch STEP METHOD PATH [curl args...]: the body goes to BODY_FILE and the
+# HTTP status goes to CODE. Only an API that cannot be reached fails the step.
+CODE=""
+fetch() {
   local step="$1" method="$2" path="$3"
   shift 3
   local auth=()
   if [[ -n "$TOKEN" ]]; then
     auth=(-H "Authorization: Bearer $TOKEN")
   fi
-  local code
-  code="$(curl -sS -o "$BODY_FILE" -w '%{http_code}' -X "$method" \
+  CODE="$(curl -sS -o "$BODY_FILE" -w '%{http_code}' -X "$method" \
     ${auth[@]+"${auth[@]}"} "$@" "$BASE_URL$path")" || fail "$step: $BASE_URL$path cannot be reached"
-  [[ "$code" == 2* ]] || fail "$step: $method $path returned HTTP $code"
 }
 
-# check STEP JQ_FILTER: fails the step unless the filter is true for the body
+# request STEP METHOD PATH [curl args...]: like fetch, and any status other
+# than 2xx fails the step
+request() {
+  local step="$1" method="$2" path="$3"
+  fetch "$@"
+  [[ "$CODE" == 2* ]] || fail "$step: $method $path returned HTTP $CODE"
+}
+
+# check STEP JQ_FILTER [jq args...]: fails the step unless the filter is true
+# for the body. Pass values with --arg or --argjson, never in the filter text.
 check() {
-  jq -e "$2" "$BODY_FILE" >/dev/null 2>&1 || fail "$1: the response does not pass $2"
+  local step="$1" filter="$2"
+  shift 2
+  jq -e "$@" "$filter" "$BODY_FILE" >/dev/null 2>&1 || fail "$step: the response does not pass $filter"
+}
+
+# wait_for_job: polls JOB_ID until it is done, fails when it fails or times out
+wait_for_job() {
+  local deadline=$((SECONDS + TIMEOUT)) status
+  while true; do
+    request "wait for job" GET "/jobs/$JOB_ID"
+    status="$(jq -r '.status' "$BODY_FILE")"
+    case "$status" in
+      done) break ;;
+      failed) fail "wait for job: job $JOB_ID failed: $(jq -r '.error // "no reason"' "$BODY_FILE")" ;;
+    esac
+    (( SECONDS < deadline )) || fail "wait for job: job $JOB_ID is still $status after ${TIMEOUT}s"
+    sleep "$POLL_SECONDS"
+  done
+  ok "wait for job: job $JOB_ID is done"
 }
 
 request "health" GET /api/health
@@ -74,16 +106,26 @@ ok "list fields: $(jq length "$BODY_FILE") field(s)"
 
 if [[ -n "${SMOKE_FIELD_ID:-}" ]]; then
   FIELD_ID="$SMOKE_FIELD_ID"
-  request "use field" GET "/fields/$FIELD_ID/runs"
-  JOB_ID="$(jq -r '.[0].id // empty' "$BODY_FILE")"
-  [[ -n "$JOB_ID" ]] || fail "use field: field $FIELD_ID has no job"
-  ok "use field: field $FIELD_ID, newest job $JOB_ID"
+  # The overview shows the field's current job, which is not always the newest
+  # one, so read it directly and wait for a job only when it has no results yet
+  fetch "use field" GET "/fields/$FIELD_ID/overview"
+  if [[ "$CODE" == 409 ]]; then
+    request "use field" GET "/fields/$FIELD_ID/runs"
+    JOB_ID="$(jq -r '.[0].id // empty' "$BODY_FILE")"
+    [[ -n "$JOB_ID" ]] || fail "use field: field $FIELD_ID has no job"
+    ok "use field: field $FIELD_ID has no results yet, newest job $JOB_ID"
+    wait_for_job
+  else
+    [[ "$CODE" == 2* ]] || fail "use field: GET /fields/$FIELD_ID/overview returned HTTP $CODE"
+    ok "use field: field $FIELD_ID has results"
+  fi
 else
   request "demo date" GET /settings/demo-date
   DEMO_DATE="$(jq -r . "$BODY_FILE")"
-  # Sow in the autumn before the demo date's harvest, the season the demo shows
-  YEAR="${DEMO_DATE:0:4}"
-  if (( 10#${DEMO_DATE:5:2} >= 8 )); then SOW_YEAR="$YEAR"; else SOW_YEAR=$((YEAR - 1)); fi
+  # Sow in the autumn of the year before the demo date, so the window always
+  # ends at least two and a half months before it, also for an August or
+  # September demo date
+  SOW_YEAR=$((10#${DEMO_DATE:0:4} - 1))
   NAME="Smoke test $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   FIELD_JSON="$(jq -n --arg name "$NAME" --arg start "$SOW_YEAR-09-15" --arg end "$SOW_YEAR-10-15" '{
     name: $name,
@@ -96,23 +138,12 @@ else
   FIELD_ID="$(jq -r '.id' "$BODY_FILE")"
   JOB_ID="$(jq -r '.job_id' "$BODY_FILE")"
   ok "create field: \"$NAME\" is field $FIELD_ID, job $JOB_ID"
+  wait_for_job
 fi
 
-DEADLINE=$((SECONDS + TIMEOUT))
-while true; do
-  request "wait for job" GET "/jobs/$JOB_ID"
-  STATUS="$(jq -r '.status' "$BODY_FILE")"
-  case "$STATUS" in
-    done) break ;;
-    failed) fail "wait for job: job $JOB_ID failed: $(jq -r '.error // "no reason"' "$BODY_FILE")" ;;
-  esac
-  (( SECONDS < DEADLINE )) || fail "wait for job: job $JOB_ID is still $STATUS after ${TIMEOUT}s"
-  sleep "$POLL_SECONDS"
-done
-ok "wait for job: job $JOB_ID is done"
-
 request "overview" GET "/fields/$FIELD_ID/overview"
-check "overview" ".field.id == $FIELD_ID and (.stage.current.code | length > 0) and .metrics.predicted_yield.value != null"
+# shellcheck disable=SC2016 # $id is a jq variable, set with --argjson
+check "overview" '.field.id == $id and (.stage.current.code | length > 0) and .metrics.predicted_yield.value != null' --argjson id "$FIELD_ID"
 ok "overview: stage $(jq -r '.stage.current.name' "$BODY_FILE"), median yield $(jq -r '.metrics.predicted_yield.value.median | round' "$BODY_FILE") kg/ha"
 
 request "timeline" GET "/fields/$FIELD_ID/timeline"

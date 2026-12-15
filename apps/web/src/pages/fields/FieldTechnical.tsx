@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/table";
 import {
   getTechnicalDetails,
+  type JobRead,
   type JobSummary,
   type Overview,
   type RunRead,
@@ -66,69 +67,84 @@ function Detail({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+// Each part of the sowing can be missing on its own, for example a window
+// without an end or a field whose job has no sowing date yet
 function sowingText(overview: Overview): string {
   const { sowing } = overview.field;
-  if (sowing.window_start && sowing.window_end) {
-    const median = sowing.date
-      ? `, APSIM sowed on ${formatDate(sowing.date)} (median over the runs)`
-      : "";
-    return `Window ${formatDate(sowing.window_start)} to ${formatDate(sowing.window_end)}${median}`;
+  const parts: string[] = [];
+  if (sowing.window_start || sowing.window_end) {
+    const start = sowing.window_start
+      ? formatDate(sowing.window_start)
+      : "no start";
+    const end = sowing.window_end ? formatDate(sowing.window_end) : "no end";
+    parts.push(`Window ${start} to ${end}`);
+    if (sowing.date) {
+      parts.push(
+        `APSIM sowed on ${formatDate(sowing.date)} (median over the runs)`,
+      );
+    }
+  } else if (sowing.date) {
+    parts.push(`Fixed date ${formatDate(sowing.date)}`);
   }
-  return `Fixed date ${formatDate(sowing.date)}`;
+  return parts.length > 0 ? parts.join(", ") : "Not set";
+}
+
+// The longest run of the job, like the run history: the runs share one APSIM run
+function longestRun(runs: RunRead[]): number | null {
+  const times = runs
+    .map((run) => run.runtime_ms)
+    .filter((ms): ms is number => ms != null);
+  return times.length > 0 ? Math.max(...times) : null;
 }
 
 function JobCard({
+  job,
   summary,
-  runs,
   overview,
 }: {
-  summary: JobSummary;
-  runs: RunRead[];
-  overview: Overview | null;
+  job: JobRead;
+  summary: JobSummary | null;
+  overview: Overview;
 }) {
-  const finished = runs.filter((run) => run.status === "done").length;
+  const finished = job.runs.filter((run) => run.status === "done").length;
   return (
     <Card>
       <CardHeader>
         <CardTitle>Prediction job</CardTitle>
         <CardDescription>
-          The newest finished simulation of this field and its inputs.
+          The finished simulation the overview shows, and its inputs.
         </CardDescription>
       </CardHeader>
       <CardContent>
         <dl className="divide-y">
           <Detail label="Job id">
-            <span className="font-mono text-xs">{summary.id}</span>
+            <span className="font-mono text-xs">{job.id}</span>
           </Detail>
-          <Detail label="Demo date">{formatDate(summary.demo_date)}</Detail>
-          {overview && (
-            <>
-              <Detail label="Sowing">{sowingText(overview)}</Detail>
-              <Detail label="Weather cell (DMI 10 km grid)">
-                {overview.field.cell_id ?? "None"}
-              </Detail>
-              <Detail label="Field area">
-                {overview.field.area_ha.toFixed(2)} ha
-              </Detail>
-            </>
-          )}
+          <Detail label="Demo date">
+            {summary
+              ? formatDate(summary.demo_date)
+              : "Not in the last 20 jobs"}
+          </Detail>
+          <Detail label="Sowing">{sowingText(overview)}</Detail>
+          <Detail label="Weather cell (DMI 10 km grid)">
+            {overview.field.cell_id ?? "None"}
+          </Detail>
+          <Detail label="Field area">
+            {overview.field.area_ha.toFixed(2)} ha
+          </Detail>
           <Detail label="Ensemble runs">
-            {finished} of {summary.n_runs} finished
+            {finished} of {job.runs.length} finished
           </Detail>
           <Detail label="Longest APSIM run">
-            {formatRuntime(summary.runtime_ms)}
+            {formatRuntime(longestRun(job.runs))}
           </Detail>
-          <Detail label="Queued">{formatDateTime(summary.created_at)}</Detail>
-          <Detail label="Finished">
-            {formatDateTime(summary.finished_at)}
+          <Detail label="Queued">{formatDateTime(job.created_at)}</Detail>
+          <Detail label="Finished">{formatDateTime(job.finished_at)}</Detail>
+          <Detail label="Results stale">
+            {overview.stage.stale
+              ? "Yes, they are from another demo date or an older sim output"
+              : "No"}
           </Detail>
-          {overview && (
-            <Detail label="Results stale">
-              {overview.stage.stale
-                ? "Yes, they are from another demo date or an older sim output"
-                : "No"}
-            </Detail>
-          )}
         </dl>
       </CardContent>
     </Card>
@@ -378,13 +394,11 @@ export default function FieldTechnical() {
         </p>
       </div>
 
-      {(noResults || !summary || !job) && (
+      {noResults && (
         <Alert>
           <CircleAlert />
           <AlertTitle>No finished simulation yet</AlertTitle>
-          <AlertDescription>
-            {noResults ?? "This field has no finished simulation yet."}
-          </AlertDescription>
+          <AlertDescription>{noResults}</AlertDescription>
         </Alert>
       )}
 
@@ -394,15 +408,15 @@ export default function FieldTechnical() {
           <AlertTitle>A newer job is {overview.pending_job.status}</AlertTitle>
           <AlertDescription>
             {overview.pending_job.error ??
-              "The details below are from the newest finished job."}
+              "The details below are from the job the overview shows."}
           </AlertDescription>
         </Alert>
       )}
 
-      {summary && job && (
+      {job && overview && (
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-          <JobCard summary={summary} runs={job.runs} overview={overview} />
-          {overview && <ModelCard overview={overview} runs={job.runs} />}
+          <JobCard job={job} summary={summary} overview={overview} />
+          <ModelCard overview={overview} runs={job.runs} />
         </div>
       )}
 

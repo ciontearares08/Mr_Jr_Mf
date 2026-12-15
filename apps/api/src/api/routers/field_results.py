@@ -203,6 +203,7 @@ def field_overview(field_id: int, user: CurrentUser, db: DbSession) -> Overview:
 
     return Overview(
         as_of=demo_date,
+        job_id=job.job_id,
         field=FieldInfo(
             id=field.id,
             name=field.name,

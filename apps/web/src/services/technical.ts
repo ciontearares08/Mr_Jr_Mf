@@ -32,9 +32,11 @@ export async function getFieldOverview(fieldId: number): Promise<Overview> {
   return json<Overview>(await apiFetch(`/fields/${fieldId}/overview`));
 }
 
-/* Everything the technical page shows. job is the newest done job in the run
-  history with its runs. overview is null when the field has no finished job
-  yet (409), and noResults is then the API's reason. */
+/* Everything the technical page shows. job is the job the overview shows
+  (overview.job_id), which can be an older reused job, so it is loaded by id.
+  summary is its row in the run history, or null when it is not in the last 20
+  jobs. overview is null when the field has no finished job yet (409), and
+  noResults is then the API's reason. */
 export interface TechnicalDetails {
   history: JobSummary[];
   summary: JobSummary | null;
@@ -53,16 +55,17 @@ export async function getTechnicalDetails(
       throw error;
     }),
   ]);
-  const summary = history.find((job) => job.status === "done") ?? null;
-  const job = summary ? await getJob(summary.id) : null;
   if (overview instanceof ApiError) {
     return {
       history,
-      summary,
-      job,
+      summary: null,
+      job: null,
       overview: null,
       noResults: overview.message,
     };
   }
+  const jobId = overview.job_id ?? null;
+  const job = jobId ? await getJob(jobId) : null;
+  const summary = history.find((row) => row.id === jobId) ?? null;
   return { history, summary, job, overview, noResults: null };
 }

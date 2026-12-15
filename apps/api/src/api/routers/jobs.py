@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 
 from api.auth.permissions import require_role
 from api.db.models.field_member import FieldRole
-from api.db.models.simulation import SimulationDaily, SimulationRun
+from api.db.models.simulation import RunStatus, SimulationDaily, SimulationRun
 from api.jobs.field_jobs import queue_field_job
 from api.jobs.status import demo_date_of, finished_at, job_error, job_status
 from api.routers.auth import CurrentUser, DbSession
@@ -40,7 +40,10 @@ def runs_of_jobs(
 
 
 def final_yields(db: DbSession, run_ids: Sequence[int]) -> dict[int, float | None]:
-    """The grain yield on the last stored day of each run, like the overview."""
+    """The grain yield on the last stored day of each run, like the overview.
+
+    Pass only done runs: the overview leaves the failed runs out.
+    """
     rows = db.execute(
         select(SimulationDaily.run_id, SimulationDaily.grain_yield)
         .where(SimulationDaily.run_id.in_(run_ids))
@@ -61,20 +64,25 @@ def read_job(job_id: uuid.UUID, user: CurrentUser, db: DbSession) -> JobRead:
     except HTTPException as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Job not found") from error
 
+    job = job_status(runs)
     return JobRead(
         id=job_id,
         field_id=runs[0].field_id,
-        status=job_status(runs),
+        status=job,
         error=job_error(runs),
         created_at=min(run.created_at for run in runs),
         finished_at=finished_at(runs),
-        runs=run_reads(db, runs),
+        # Only a done job lists its runs, so the wizard's polls stay one query
+        runs=run_reads(db, runs) if job == JobStatus.done else [],
     )
 
 
 def run_reads(db: DbSession, runs: Sequence[SimulationRun]) -> list[RunRead]:
-    """The per-run summary for the technical page (S6-39)."""
-    yields = final_yields(db, [run.id for run in runs])
+    """The per-run summary for the technical page (S6-39).
+
+    Only done runs get a final yield, like the overview. Others get None.
+    """
+    yields = final_yields(db, [run.id for run in runs if run.status == RunStatus.done])
     return [
         RunRead(
             season=run.season,

@@ -21,7 +21,10 @@ class RunRead(BaseModel):
         description="The day APSIM sowed, None until the run is done"
     )
     final_yield: float | None = Field(
-        description="Grain yield in kg/ha on the last simulated day, None without results"
+        description=(
+            "Grain yield in kg/ha on the last simulated day. None unless the "
+            "run is done, or when it has no daily rows"
+        )
     )
     runtime_ms: int | None = Field(
         description="How long the APSIM run took, None until it finished"
@@ -48,7 +51,12 @@ class JobRead(BaseModel):
     finished_at: datetime.datetime | None = Field(
         description="When the last run finished, None while the job is not finished"
     )
-    runs: list[RunRead] = Field(description="The runs of the job, one per season")
+    runs: list[RunRead] = Field(
+        description=(
+            "The runs of the job, one per season, only when the job is done. "
+            "Empty while it is queued, running or failed."
+        )
+    )
 
 
 class JobSummary(BaseModel):
