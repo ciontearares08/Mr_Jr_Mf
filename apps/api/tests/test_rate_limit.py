@@ -100,6 +100,18 @@ def test_forget_clears_one_key() -> None:
     assert limiter.retry_after("b") is not None
 
 
+def test_release_gives_back_one_event() -> None:
+    limiter = RateLimiter(limit=2, window_seconds=60, clock=Clock())
+    limiter.acquire("a")
+    limiter.acquire("a")
+
+    limiter.release("a")
+    limiter.release("b")  # an unknown key is no error
+
+    assert limiter.acquire("a") is None
+    assert limiter.acquire("a") == 60
+
+
 def test_quiet_keys_are_dropped_when_there_are_too_many(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

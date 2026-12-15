@@ -18,6 +18,7 @@ from api.routers.health import router as health_router
 from api.routers.jobs import router as jobs_router
 from api.routers.satellite import router as satellite_router
 from api.routers.settings import router as settings_router
+from api.routers.sharing import join_router
 from api.routers.sharing import router as sharing_router
 from api.routers.stubs import router as stubs_router
 
@@ -72,6 +73,8 @@ app.add_middleware(
 )
 
 app.include_router(health_router)
+# Before fields_router, so /fields/join is not read as a field ID
+app.include_router(join_router)
 app.include_router(fields_router)
 app.include_router(field_results_router)
 app.include_router(satellite_router)

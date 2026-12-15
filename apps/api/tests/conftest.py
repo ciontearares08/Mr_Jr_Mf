@@ -11,12 +11,12 @@ from api import mailer
 from api.db.models.user import User
 from api.db.session import engine, get_db
 from api.main import app
-from api.routers import auth
+from api.routers import auth, sharing
 
 
 @pytest.fixture(autouse=True)
 def fresh_rate_limits() -> None:
-    """Every test starts with empty login and sign-up counts.
+    """Every test starts with empty login, sign-up and join counts.
 
     The test client always calls from the same address, so the counts of
     earlier tests would otherwise add up and give 429 in later ones.
@@ -27,6 +27,8 @@ def fresh_rate_limits() -> None:
         auth.SIGNUPS_PER_IP,
         auth.GOOGLE_LOGINS_PER_IP,
         auth.VERIFY_EMAILS_PER_USER,
+        sharing.JOIN_FAILURES_PER_USER,
+        sharing.JOIN_FAILURES_PER_IP,
     ):
         limiter.reset()
 
