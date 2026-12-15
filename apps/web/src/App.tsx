@@ -6,6 +6,7 @@ import {
   Outlet,
 } from "react-router-dom";
 import { lazy, Suspense } from "react";
+import FieldLayout from "./components/FieldLayout";
 import MainLayout from "./components/MainLayout";
 import Landing from "./pages/Landing";
 import Login from "./pages/Login";
@@ -20,6 +21,7 @@ import FieldMap from "./components/map/FieldMap";
 import RequireAuth from "./components/RequireAuth";
 import GuestOnly from "./components/GuestOnly";
 import {
+  FieldList,
   GetField,
   JoinField,
   NewField,
@@ -87,13 +89,17 @@ export default function App() {
             }
           >
             <Route path="/account" element={<Account />} />
+            <Route path="/fields" element={<FieldList />} />
             <Route path="/fields/join" element={<JoinField />} />
             <Route path="/fields/new" element={<NewField />} />
-            <Route path="/fields/:id" element={<GetField />} />
-            <Route path="/fields/:id/settings" element={<FieldSettings />} />
-            <Route path="/fields/:id/timeline" element={<FieldTimeline />} />
-            <Route path="/fields/:id/trends" element={<FieldTrends />} />
-            <Route path="/fields/:id/technical" element={<FieldTechnical />} />
+            {/* A field's own pages, with the field menu on the left */}
+            <Route path="/fields/:id" element={<FieldLayout />}>
+              <Route index element={<GetField />} />
+              <Route path="settings" element={<FieldSettings />} />
+              <Route path="timeline" element={<FieldTimeline />} />
+              <Route path="trends" element={<FieldTrends />} />
+              <Route path="technical" element={<FieldTechnical />} />
+            </Route>
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
