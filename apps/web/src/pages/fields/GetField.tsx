@@ -25,58 +25,61 @@ function formatDate(date: string): string {
 export default function GetField() {
   const { id } = useParams();
   const result = useFieldResults(id, getOverviewPage);
+  const ready = result.status === "ready" ? result : null;
 
-  if (result.status !== "ready") {
-    return (
-      <section className="space-y-6">
-        <h1 className="text-3xl font-bold text-primary">Field Overview</h1>
-        <ResultsPlaceholder result={result} what="field overview" />
-      </section>
-    );
-  }
-  const { overview, details } = result.data;
-
+  /* Each child keeps its place in every state, so the satellite card stays
+    mounted, and does not load again, when the overview turns ready. */
   return (
     <section className="space-y-6">
-      <div>
-        <h1 className="text-3xl font-bold text-primary">Field Overview</h1>
+      {ready ? (
+        <div>
+          <h1 className="text-3xl font-bold text-primary">Field Overview</h1>
 
-        {overview.summary?.text && (
-          <p className="mt-2 text-base text-muted-foreground">
-            {overview.summary.text}
+          {ready.data.overview.summary?.text && (
+            <p className="mt-2 text-base text-muted-foreground">
+              {ready.data.overview.summary.text}
+            </p>
+          )}
+
+          <p className="mt-2 text-sm text-muted-foreground">
+            As of {formatDate(ready.data.overview.as_of)}
           </p>
-        )}
-
-        <p className="mt-2 text-sm text-muted-foreground">
-          As of {formatDate(overview.as_of)}
-        </p>
-      </div>
-
-      <ReloadErrorNote message={result.reloadError} />
-
-      <PendingJobNote job={overview.pending_job} />
-
-      <AlertList alerts={overview.alerts.items} />
-
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <CurrentStageCard
-          current={overview.stage.current}
-          currentSince={overview.stage.current_since}
-        />
-
-        <UpcomingStagesCard upcoming={overview.stage.upcoming} />
-
-        <YieldCard metric={overview.metrics.predicted_yield} />
-
-        <RatingsCard metrics={overview.metrics} />
-
-        {/* Loads on its own, the first download can take a few seconds */}
-        <div className="lg:col-span-2">
-          <SatelliteCard fieldId={id} />
         </div>
-      </div>
+      ) : (
+        <h1 className="text-3xl font-bold text-primary">Field Overview</h1>
+      )}
 
-      <SeasonCharts details={details} />
+      {ready ? (
+        <>
+          <ReloadErrorNote message={ready.reloadError} />
+
+          <PendingJobNote job={ready.data.overview.pending_job} />
+
+          <AlertList alerts={ready.data.overview.alerts.items} />
+
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <CurrentStageCard
+              current={ready.data.overview.stage.current}
+              currentSince={ready.data.overview.stage.current_since}
+            />
+
+            <UpcomingStagesCard upcoming={ready.data.overview.stage.upcoming} />
+
+            <YieldCard metric={ready.data.overview.metrics.predicted_yield} />
+
+            <RatingsCard metrics={ready.data.overview.metrics} />
+          </div>
+        </>
+      ) : (
+        <ResultsPlaceholder result={result} what="field overview" />
+      )}
+
+      {/* Satellite data does not need a finished run, so the card also shows
+        while the field has no results yet (409). It loads on its own, the
+        first download can take a few seconds. */}
+      {result.status !== "error" && <SatelliteCard fieldId={id} />}
+
+      {ready && <SeasonCharts details={ready.data.details} />}
     </section>
   );
 }

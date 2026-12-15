@@ -11,9 +11,10 @@ import {
   type SatelliteObservation,
   type SatelliteSeries,
 } from "@/services/fieldData";
-import { DEMO_DATE_CHANGED } from "@/services/fields";
+import { ApiError, DEMO_DATE_CHANGED } from "@/services/fields";
 
-// While complete is false, load again after this long, at most MAX_RETRIES times
+/* While complete is false, or after a network or server error, load again
+  after this long, at most MAX_RETRIES times */
 const RETRY_MS = 15_000;
 const MAX_RETRIES = 4;
 
@@ -85,7 +86,10 @@ function checkStatus(
   check: SatelliteCheck | null | undefined,
 ): SatelliteCheckStatus {
   const status = check?.status;
-  return status && status in CHECK_BADGES ? status : "no_data";
+  // hasOwnProperty, so a name like "constructor" is not taken as a status
+  return status && Object.prototype.hasOwnProperty.call(CHECK_BADGES, status)
+    ? status
+    : "no_data";
 }
 
 function CheckBadge({ status }: { status: SatelliteCheckStatus }) {
@@ -109,14 +113,15 @@ type Loaded = {
   data?: SatelliteSeries;
   // Set when the last load failed; data, if any, is the last good answer
   error?: string;
-  // True while the card loads again because complete was false
+  // True while the card loads again because complete was false or a load
+  // failed with a network or server error
   waiting: boolean;
 };
 
 /* Load the field's satellite series on its own, so a slow first download
   never holds up the rest of the overview. Loads again when the demo date
   moves, and every RETRY_MS while complete is false, at most MAX_RETRIES
-  times. */
+  times. A failed load with a network or server error also loads again. */
 function useSatellite(fieldId: string | undefined): Loaded | null {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [reloads, setReloads] = useState(0);
@@ -129,6 +134,8 @@ function useSatellite(fieldId: string | undefined): Loaded | null {
   useEffect(() => {
     const reload = () => {
       retries.current = 0;
+      // Show the spinner, so images after the new demo date never show
+      setLoaded(null);
       setReloads((n) => n + 1);
     };
     window.addEventListener(DEMO_DATE_CHANGED, reload);
@@ -139,29 +146,31 @@ function useSatellite(fieldId: string | undefined): Loaded | null {
     if (!fieldId) return;
     let active = true;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    const loadAgain = () => {
+      retries.current += 1;
+      setReloads((n) => n + 1);
+    };
 
     getSatellite(fieldId)
       .then((data) => {
         if (!active) return;
         const waiting = !data.complete && retries.current < MAX_RETRIES;
         setLoaded({ fieldId, data, waiting });
-        if (waiting) {
-          retry = setTimeout(() => {
-            retries.current += 1;
-            setReloads((n) => n + 1);
-          }, RETRY_MS);
-        }
+        if (waiting) retry = setTimeout(loadAgain, RETRY_MS);
       })
       .catch((err: unknown) => {
         if (!active) return;
-        const error =
-          err instanceof Error ? err.message : "Could not load the images.";
+        const error = err instanceof Error ? err.message : "";
+        // A network or server error can pass, a 4xx answer will not
+        const lasting = err instanceof ApiError && err.status < 500;
+        const waiting = !lasting && retries.current < MAX_RETRIES;
         // Keeps the last good answer on screen
         setLoaded((previous) =>
           previous?.fieldId === fieldId
-            ? { ...previous, error, waiting: false }
-            : { fieldId, error, waiting: false },
+            ? { ...previous, error, waiting }
+            : { fieldId, error, waiting },
         );
+        if (waiting) retry = setTimeout(loadAgain, RETRY_MS);
       });
 
     return () => {
@@ -184,20 +193,28 @@ function SatelliteBody({ loaded }: { loaded: Loaded | null }) {
   }
 
   const { data, error, waiting } = loaded;
-  const errorLine = error && (
+  // error can be an empty string, for example a 502 over HTTP/2 has no text
+  const detail = error && !/[.!?]$/.test(error) ? `${error}.` : error;
+  const errorLine = error !== undefined && (
     <p className="text-sm text-destructive">
-      Could not load the satellite images. {error}
+      Could not load the satellite images.
+      {detail && ` ${detail}`}
+      {waiting && " Trying again in a few seconds."}
     </p>
   );
   if (!data) return errorLine;
 
   const newest = data.observations[data.observations.length - 1];
+  // While a failed load is tried again, the error line says so instead
+  const downloading = waiting && error === undefined;
   const downloadNote = !data.complete && (
     <p className="flex items-center gap-2 text-xs text-muted-foreground">
-      {waiting && <Spinner />}
-      {waiting
+      {downloading && <Spinner />}
+      {downloading
         ? "More images are being downloaded."
-        : "Some images are not downloaded yet. Reload the page later."}
+        : waiting
+          ? "Some images are not downloaded yet."
+          : "Some images are not downloaded yet. Reload the page later."}
     </p>
   );
 
