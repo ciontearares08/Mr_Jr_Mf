@@ -1,5 +1,11 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
+import { useNavigate } from "react-router-dom";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -27,6 +33,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { useFieldRoute } from "@/hooks/useFieldRoute";
 import { getAccount } from "@/services/account";
 import { ApiError } from "@/services/fields";
 import {
@@ -104,35 +111,94 @@ async function load(fieldId: number): Promise<Loaded> {
   };
 }
 
+// The same text as the API's 404, for an address that is no field id
+const NOT_FOUND: Loaded = { status: "error", message: "Field not found" };
+
 /**
  * The settings of a field (/fields/:id/settings, S6-41). Every member sees the
  * members and can leave. An owner also renames or deletes the field, makes
  * the join code and keeps the list of emails that may join.
  */
 export default function FieldSettings() {
-  const { id } = useParams();
-  const fieldId = Number(id);
-  const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
+  // Null for /fields/abc/settings: no field, and no call to the API
+  const id = useFieldRoute();
+  const fieldId = id === null ? null : Number(id);
   // Changing it loads the page again (the Try again button)
   const [attempt, setAttempt] = useState(0);
+  // A result belongs to one field and one attempt. A result for another key
+  // is not shown, so moving to another field's settings shows the spinner
+  // and never the old field's data.
+  const key = `${fieldId}:${attempt}`;
+  const [result, setResult] = useState<{ key: string; loaded: Loaded } | null>(
+    null,
+  );
+  const loaded: Loaded =
+    fieldId === null
+      ? NOT_FOUND
+      : result?.key === key
+        ? result.loaded
+        : { status: "loading" };
+  const isOwner = loaded.status === "ready" && loaded.field.role === "owner";
+  // Only the newest list reload may set the lists
+  const listsRequest = useRef(0);
 
   useEffect(() => {
+    if (fieldId === null) return;
     let cancelled = false;
     load(fieldId)
-      .then((result) => {
-        if (!cancelled) setLoaded(result);
+      .then((loaded) => {
+        if (!cancelled) setResult({ key, loaded });
       })
       .catch((err: unknown) => {
         if (!cancelled)
-          setLoaded({ status: "error", message: errorMessage(err) });
+          setResult({
+            key,
+            loaded: { status: "error", message: errorMessage(err) },
+          });
       });
     return () => {
       cancelled = true;
     };
-  }, [fieldId, attempt]);
+  }, [fieldId, key]);
+
+  /* Load the members and the "Who can join" list again. A change in one card
+    changes the other too (a join uses up an email and adds a member), and
+    another owner may change them in another tab. */
+  const reloadLists = useCallback(async () => {
+    if (fieldId === null) return;
+    const request = ++listsRequest.current;
+    try {
+      const [members, allowed] = await Promise.all([
+        getMembers(fieldId),
+        isOwner ? getAllowedEmails(fieldId) : Promise.resolve(null),
+      ]);
+      if (request !== listsRequest.current) return;
+      setResult((old) =>
+        old?.key === key && old.loaded.status === "ready"
+          ? { key, loaded: { ...old.loaded, members, allowed } }
+          : old,
+      );
+    } catch {
+      // Keep the lists on the page. The next change or focus tries again.
+    }
+  }, [fieldId, key, isOwner]);
+
+  // Back on the tab, show what changed while the user was away
+  const ready = loaded.status === "ready";
+  useEffect(() => {
+    if (!ready) return;
+    function onVisible() {
+      if (document.visibilityState === "visible") void reloadLists();
+    }
+    window.addEventListener("focus", onVisible);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("focus", onVisible);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [ready, reloadLists]);
 
   function retry() {
-    setLoaded({ status: "loading" });
     setAttempt((n) => n + 1);
   }
 
@@ -155,24 +221,33 @@ export default function FieldSettings() {
         </div>
       )}
 
-      {loaded.status === "ready" && (
+      {loaded.status === "ready" && fieldId !== null && (
         <div className="flex flex-col gap-6">
-          <NameCard field={loaded.field} />
+          <NameCard key={fieldId} field={loaded.field} />
           {loaded.allowed !== null && (
             <>
-              <JoinCodeCard fieldId={fieldId} initial={loaded.joinCode} />
-              <AllowedEmailsCard fieldId={fieldId} initial={loaded.allowed} />
+              <JoinCodeCard
+                key={fieldId}
+                fieldId={fieldId}
+                initial={loaded.joinCode}
+              />
+              <AllowedEmailsCard
+                key={fieldId}
+                fieldId={fieldId}
+                rows={loaded.allowed}
+                onChanged={reloadLists}
+              />
             </>
           )}
           <MembersCard
+            key={fieldId}
             fieldId={fieldId}
             myId={loaded.myId}
-            isOwner={loaded.field.role === "owner"}
-            initial={loaded.members}
+            isOwner={isOwner}
+            members={loaded.members}
+            onChanged={reloadLists}
           />
-          {loaded.field.role === "owner" && (
-            <DeleteFieldCard field={loaded.field} />
-          )}
+          {isOwner && <DeleteFieldCard key={fieldId} field={loaded.field} />}
         </div>
       )}
     </section>
@@ -330,12 +405,14 @@ function JoinCodeCard({
 
 function AllowedEmailsCard({
   fieldId,
-  initial,
+  rows,
+  onChanged,
 }: {
   fieldId: number;
-  initial: AllowedEmail[];
+  rows: AllowedEmail[];
+  // Loads both lists again after a change
+  onChanged: () => Promise<void>;
 }) {
-  const [rows, setRows] = useState(initial);
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<FieldRole>("viewer");
   const [error, setError] = useState<string | null>(null);
@@ -346,11 +423,9 @@ function AllowedEmailsCard({
     setError(null);
     setBusy(true);
     try {
-      const row = await addAllowedEmail(fieldId, email, role);
-      setRows((old) =>
-        [...old, row].sort((a, b) => a.email.localeCompare(b.email)),
-      );
+      await addAllowedEmail(fieldId, email, role);
       setEmail("");
+      await onChanged();
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -363,7 +438,7 @@ function AllowedEmailsCard({
     setBusy(true);
     try {
       await removeAllowedEmail(fieldId, rowEmail);
-      setRows((old) => old.filter((row) => row.email !== rowEmail));
+      await onChanged();
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -468,15 +543,17 @@ function MembersCard({
   fieldId,
   myId,
   isOwner,
-  initial,
+  members,
+  onChanged,
 }: {
   fieldId: number;
   myId: string;
   isOwner: boolean;
-  initial: Member[];
+  members: Member[];
+  // Loads both lists again after a change
+  onChanged: () => Promise<void>;
 }) {
   const navigate = useNavigate();
-  const [members, setMembers] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -496,7 +573,7 @@ function MembersCard({
         navigate("/account");
         return;
       }
-      setMembers((old) => old.filter((m) => m.user_id !== member.user_id));
+      await onChanged();
     } catch (err) {
       setError(errorMessage(err));
     } finally {

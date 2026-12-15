@@ -30,10 +30,13 @@ router = APIRouter(prefix="/fields/{field_id}", tags=["sharing"])
 # POST /fields/join has no field ID in the path, so it has its own router
 join_router = APIRouter(prefix="/fields", tags=["sharing"])
 
-# A code can be guessed, so joining is limited like logging in. Failed tries
-# count per user, and every try counts per address.
+# A code can be guessed, so joining is limited like logging in. Only failed
+# tries count, per user and per address. Every try is counted first and a try
+# that works gives its count back, so tries at the same moment cannot pass the
+# limit. Many people may join from one office address, so successful joins
+# never block it.
 JOIN_FAILURES_PER_USER = RateLimiter(limit=10, window_seconds=15 * 60)
-JOIN_ATTEMPTS_PER_IP = RateLimiter(limit=30, window_seconds=5 * 60)
+JOIN_FAILURES_PER_IP = RateLimiter(limit=30, window_seconds=5 * 60)
 
 # One answer for a wrong code and for an email that is not on the list, so a
 # guesser cannot tell a real code from a wrong one
@@ -188,21 +191,33 @@ def join_field(
     Only a confirmed user can join (S9-04), because the email is what the
     owner's list trusts. The try counts as a failure before the checks and a
     successful join removes it again, like logging in.
+
+    Joining is idempotent. A member who enters a valid code of the field gets
+    200 with the role they have, and their allowed email is not used up.
     """
-    check(JOIN_ATTEMPTS_PER_IP.acquire(client_ip(request)))
+    ip_key = client_ip(request)
     user_key = str(user.id)
+    check(JOIN_FAILURES_PER_IP.acquire(ip_key))
     check(JOIN_FAILURES_PER_USER.acquire(user_key))
+
+    def succeeded(field_id: int, role: FieldRole) -> JoinResult:
+        JOIN_FAILURES_PER_USER.forget(user_key)
+        JOIN_FAILURES_PER_IP.release(ip_key)
+        return JoinResult(field_id=field_id, role=role)
 
     join_code = db.scalar(active_code().where(FieldJoinCode.code == data.code.strip()))
     if join_code is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, JOIN_REFUSED)
     field_id = join_code.field_id
 
-    # The user knows the field already, so saying so gives nothing away
-    if db.get(FieldMember, (field_id, user.id)) is not None:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, "You are already a member of this field."
+    # The user knows the field already, so the answer gives nothing away
+    member_role = db.scalar(
+        select(FieldMember.role).where(
+            FieldMember.field_id == field_id, FieldMember.user_id == user.id
         )
+    )
+    if member_role is not None:
+        return succeeded(field_id, member_role)
 
     # Locked, so two requests with the same email cannot both use it
     allowed = db.scalar(
@@ -220,17 +235,22 @@ def join_field(
 
     db.add(FieldMember(field_id=field_id, user_id=user.id, role=allowed.role))
     allowed.used_at = datetime.datetime.now(datetime.UTC)
-    result = JoinResult(field_id=field_id, role=allowed.role)
+    role = allowed.role
     try:
         db.commit()
     except IntegrityError:
-        # Another request made the user a member at the same moment
+        # Another request made the user a member at the same moment. That
+        # request used the email, so this one answers with the stored role.
         db.rollback()
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, "You are already a member of this field."
-        ) from None
-    JOIN_FAILURES_PER_USER.forget(user_key)
-    return result
+        stored_role = db.scalar(
+            select(FieldMember.role).where(
+                FieldMember.field_id == field_id, FieldMember.user_id == user.id
+            )
+        )
+        if stored_role is None:
+            raise
+        return succeeded(field_id, stored_role)
+    return succeeded(field_id, role)
 
 
 @router.get("/members", response_model=list[MemberRead])
@@ -274,6 +294,18 @@ def remove_member(
         .where(FieldMember.field_id == field_id, FieldMember.role == FieldRole.owner)
         .with_for_update()
     ).all()
+    # The caller may have been removed or made a viewer after require_role
+    # read the role. Read it again under a lock, in this transaction, and give
+    # the same answers as above if it changed.
+    current_role = db.scalar(
+        select(FieldMember.role)
+        .where(FieldMember.field_id == field_id, FieldMember.user_id == user.id)
+        .with_for_update()
+    )
+    if current_role is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Field not found")
+    if user_id != user.id and ROLE_RANK[current_role] < ROLE_RANK[FieldRole.owner]:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only an owner can do this")
     member = db.get(FieldMember, (field_id, user_id))
     if member is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Member not found")

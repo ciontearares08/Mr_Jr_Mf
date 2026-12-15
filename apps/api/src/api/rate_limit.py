@@ -64,6 +64,18 @@ class RateLimiter:
             events.append(now)
             return None
 
+    def release(self, key: str) -> None:
+        """Give back the key's newest event, for a try that did not fail.
+
+        A route that counts failures only counts every try first, so requests
+        at the same moment cannot pass the limit, and gives the count back once
+        the try worked. Other events of the key stay counted.
+        """
+        with self._lock:
+            events = self._events.get(key)
+            if events:
+                events.pop()
+
     def forget(self, key: str) -> None:
         """Drop the key's events, for example after a successful login."""
         with self._lock:
