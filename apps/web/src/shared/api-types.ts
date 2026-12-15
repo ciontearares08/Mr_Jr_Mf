@@ -109,6 +109,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/fields/{field_id}/satellite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Satellite
+         * @description The clear Sentinel-2 dates of the field up to the demo date.
+         *
+         *     Downloads the days that were not asked for yet first, so the first call
+         *     for a field takes a few seconds.
+         */
+        get: operations["read_satellite_fields__field_id__satellite_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/jobs/{job_id}": {
         parameters: {
             query?: never;
@@ -978,6 +1001,46 @@ export interface components {
             ][];
         };
         /**
+         * SatelliteObservationRead
+         * @description The mean indices of a field on one clear Sentinel-2 date.
+         */
+        SatelliteObservationRead: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Ndvi */
+            ndvi: number;
+            /** Ndre */
+            ndre: number | null;
+            /** Reci */
+            reci: number | null;
+            /**
+             * Ndwi
+             * @description (B8A - B11) / (B8A + B11), water in the leaves (Gao)
+             */
+            ndwi: number | null;
+        };
+        /** SatelliteSeries */
+        SatelliteSeries: {
+            /**
+             * Observations
+             * @description Clear dates up to the demo date, oldest first
+             */
+            observations: components["schemas"]["SatelliteObservationRead"][];
+            /**
+             * Complete
+             * @description False when some days of the season are not downloaded yet: another request is downloading them, the last download failed, or the downloads are off. The page can then ask again later.
+             */
+            complete: boolean;
+            /**
+             * Check
+             * @description The check against the simulation, from S6-38
+             */
+            check?: null;
+        };
+        /**
          * Sowing
          * @description The sowing card.
          *
@@ -1579,6 +1642,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TimelineDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_satellite_fields__field_id__satellite_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                field_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SatelliteSeries"];
                 };
             };
             /** @description Validation Error */

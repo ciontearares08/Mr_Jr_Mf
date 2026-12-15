@@ -7,6 +7,7 @@ import YieldCard from "@/components/overview/YieldCard";
 import RatingsCard from "@/components/overview/RatingsCard";
 import AlertList from "@/components/overview/AlertList";
 import SeasonCharts from "@/components/overview/SeasonCharts";
+import SatelliteCard from "@/components/overview/SatelliteCard";
 import {
   PendingJobNote,
   ReloadErrorNote,
@@ -68,10 +69,14 @@ export default function GetField() {
         <YieldCard metric={overview.metrics.predicted_yield} />
 
         <RatingsCard metrics={overview.metrics} />
+
+        {/* Loads on its own, the first download can take a few seconds */}
+        <div className="lg:col-span-2">
+          <SatelliteCard fieldId={id} />
+        </div>
       </div>
 
       <SeasonCharts details={details} />
     </section>
   );
 }
-
