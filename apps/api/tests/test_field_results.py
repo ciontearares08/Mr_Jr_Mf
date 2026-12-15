@@ -17,7 +17,15 @@ from api.db.models.field import Field
 from api.db.models.simulation import RunStatus, SimulationDaily, SimulationRun
 from api.db.models.weather_daily import WeatherDaily
 from api.jobs.field_jobs import current_inputs_hash
-from api.results import RESULTS_VERSION, ROOT_ZONE_LAYERS, daily_series, stage_dates
+from api.results import (
+    RESULTS_VERSION,
+    ROOT_ZONE_LAYERS,
+    daily_series,
+    newest_finished_job,
+    range_on,
+    stage_dates,
+    timeline_days,
+)
 
 SQUARE = [
     [10.38, 55.40],
@@ -386,6 +394,45 @@ def test_overview_ranges_over_several_runs(
         "median": 7000.0,
         "max": 8000.0,
     }
+
+
+def test_an_alert_over_several_runs_names_the_number_of_seasons(
+    client: TestClient, db: Session, field_id: int, owner: dict[str, str]
+) -> None:
+    demo_date = dt.date(2026, 3, 25)
+    db.get(AppSetting, 1).demo_date = demo_date
+    job_id = uuid.uuid4()
+    for season, shift in [("2018/19", 0), ("2019/20", 4), ("2020/21", 8)]:
+        add_run(db, field_id, job_id, season, shift_days=shift, demo_date=demo_date)
+
+    [stage] = overview(client, field_id, owner)["alerts"]["items"]
+
+    # Maximum spikelet primordia starts from 1 to 9 April, median 5 April
+    assert stage["rule"] == "sensitive_stage"
+    assert stage["uncertainty"] == (
+        "Based on 3 simulated weather seasons. The real weather can move the dates."
+    )
+
+
+def test_timeline_days_of_a_window_are_the_same_as_of_the_season(
+    db: Session, field_id: int
+) -> None:
+    job_id = uuid.uuid4()
+    for season, shift in [("2018/19", 0), ("2019/20", 4), ("2020/21", 8)]:
+        add_run(db, field_id, job_id, season, shift_days=shift)
+    job = newest_finished_job(db, field_id)
+    start, end = dt.date(2026, 8, 5), dt.date(2026, 8, 19)
+
+    season = timeline_days(job)
+    window = timeline_days(job, start, end)
+
+    assert window == [day for day in season if start <= day.date < end]
+    # After the first run is ripe (10 August), it keeps its last values
+    assert window[-1].date == dt.date(2026, 8, 18)
+    series = [daily_series(job.days[run.id]) for run in job.runs]
+    for day in window:
+        assert day.lai == range_on(series, day.date, "lai")
+        assert day.paw == range_on(series, day.date, "paw")
 
 
 def test_a_done_job_with_a_failed_run_ranges_over_the_runs_that_worked(

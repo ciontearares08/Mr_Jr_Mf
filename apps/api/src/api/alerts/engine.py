@@ -11,6 +11,7 @@ from collections import defaultdict
 
 from api.alerts.rules import (
     SENSITIVE_STAGES,
+    WINDOW_DAYS,
     AlertDict,
     SoilWaterDay,
     sensitive_stage_ahead,
@@ -39,7 +40,11 @@ def field_alerts(
     """
     found: list[AlertDict] = []
     if soil is not None:
-        found += soil_water_low(timeline_days(job), soil.available_water_mm, demo_date)
+        # Only the days of the rule's window, so a read does not build the season
+        window = timeline_days(
+            job, demo_date, demo_date + dt.timedelta(days=WINDOW_DAYS)
+        )
+        found += soil_water_low(window, soil.available_water_mm, demo_date)
         found += waterlogging(median_soil_water(job), soil.layers, demo_date)
     stage = sensitive_stage_ahead(sensitive_stage_ranges(job), demo_date)
     if stage is not None:
@@ -70,7 +75,7 @@ def field_alerts(
 def seasons(count: int) -> str:
     if count == 1:
         return "one simulated weather season"
-    return f"the median of {count} simulated weather seasons"
+    return f"{count} simulated weather seasons"
 
 
 def median_soil_water(job: FinishedJob) -> list[SoilWaterDay]:

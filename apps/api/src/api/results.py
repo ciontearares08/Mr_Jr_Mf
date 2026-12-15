@@ -255,17 +255,6 @@ def root_zone_paw(layers: Sequence[float | None] | None) -> float | None:
     return sum(values)
 
 
-def stage_on(rows: Sequence[SimulationDaily], date: dt.date) -> str | None:
-    """Return the APSIM stage of one run on a date: the last stage started by then."""
-    stage = None
-    for row in rows:
-        if row.date > date:
-            break
-        if row.stage:
-            stage = row.stage
-    return stage
-
-
 # All runs of a job
 
 
@@ -303,7 +292,11 @@ def range_on(
     all_series: Sequence[Sequence[DayValues]], date: dt.date, column: str
 ) -> FloatRange | None:
     """Return the range of a value over the runs on a date, or None without data."""
-    values = [value_on(series, date, column) for series in all_series]
+    return known_range([value_on(series, date, column) for series in all_series])
+
+
+def known_range(values: Sequence[float | None]) -> FloatRange | None:
+    """Return the range of the known values, or None when none is known."""
     known = [value for value in values if value is not None]
     return float_range(known) if known else None
 
@@ -313,21 +306,67 @@ def most_common(values: Sequence[str]) -> str:
     return Counter(values).most_common(1)[0][0]
 
 
-def timeline_days(job: FinishedJob) -> list[TimelineDay]:
+class RunCursor:
+    """Walk the days of one run in date order, for timeline_days.
+
+    Each call to move_to() goes forward from the last date, so one pass over
+    a season reads each row once. value() gives the same as value_on().
+    """
+
+    def __init__(
+        self, rows: Sequence[SimulationDaily], series: Sequence[DayValues]
+    ) -> None:
+        self.rows = rows
+        self.series = series
+        # The number of rows on or before the current date
+        self.passed = 0
+        # The APSIM stage of the run on the current date: the last one started
+        self.stage: str | None = None
+
+    def move_to(self, date: dt.date) -> None:
+        while self.passed < len(self.rows) and self.rows[self.passed].date <= date:
+            if self.rows[self.passed].stage:
+                self.stage = self.rows[self.passed].stage
+            self.passed += 1
+
+    def value(self, column: str) -> float | None:
+        if not self.series:
+            return None
+        if self.passed == 0:
+            return 0.0 if column != "paw" else self.series[0].paw
+        return getattr(self.series[self.passed - 1], column)
+
+
+def timeline_days(
+    job: FinishedJob, start: dt.date | None = None, end: dt.date | None = None
+) -> list[TimelineDay]:
     """Return the days of a job with their range over the runs.
 
-    A day without data in any run is left out. The timeline details and the
-    soil water alert (S6-31) read these days.
+    A day without data in any run is left out. With start and end, only the
+    days from start up to (not including) end are built. The timeline details
+    read every day, and the soil water alert (S6-31) reads its 14 days.
     """
     rows = [job.days[run.id] for run in job.runs]
-    series = [daily_series(run_rows) for run_rows in rows]
-    dates = sorted({day.date for run_series in series for day in run_series})
+    cursors = [RunCursor(run_rows, daily_series(run_rows)) for run_rows in rows]
+    dates = sorted(
+        {
+            row.date
+            for run_rows in rows
+            for row in run_rows
+            if (start is None or row.date >= start) and (end is None or row.date < end)
+        }
+    )
 
     days = []
     for date in dates:
-        stages = [stage for r in rows if (stage := stage_on(r, date)) is not None]
-        zadoks = range_on(series, date, "zadoks")
-        values = {column: range_on(series, date, column) for column in UNITS}
+        for cursor in cursors:
+            cursor.move_to(date)
+        stages = [cursor.stage for cursor in cursors if cursor.stage is not None]
+        zadoks = known_range([cursor.value("zadoks") for cursor in cursors])
+        values = {
+            column: known_range([cursor.value(column) for cursor in cursors])
+            for column in UNITS
+        }
         if not stages or zadoks is None or None in values.values():
             continue
         days.append(
