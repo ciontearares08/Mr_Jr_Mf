@@ -3,6 +3,7 @@
 import datetime as dt
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 
 import pytest
 from shapely.geometry import Polygon
@@ -20,7 +21,15 @@ from api.db.demo_seed import (
     DemoSeedError,
     demo_seed,
 )
-from api.db.models import AppSetting, AuthSession, Field, FieldMember, FieldRole, User
+from api.db.models import (
+    AppSetting,
+    AuthSession,
+    Field,
+    FieldMember,
+    FieldRole,
+    SatelliteObservation,
+    User,
+)
 from api.db.models.simulation import RunStatus, SimulationRun
 from api.routers.auth import authenticate_user, start_session
 from api.weather.ensemble import ENSEMBLE_SEASONS
@@ -118,6 +127,49 @@ def test_seeding_again_keeps_the_wind_station_the_worker_found(db: Session) -> N
 
     db.refresh(field)
     assert field.wind_station_id == "06135"
+
+
+def test_a_new_outline_clears_the_satellite_data_of_the_old_one(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    demo_seed(db)
+    [field] = [f for f in demo_fields(db) if f.name == FLAKKEBJERG_FIELD.name]
+    db.add(
+        SatelliteObservation(
+            field_id=field.id, date=dt.date(2026, 5, 1), clear_fraction=1.0
+        )
+    )
+    field.satellite_checked_from = dt.date(2025, 9, 25)
+    field.satellite_checked_until = dt.date(2026, 6, 1)
+    db.flush()
+
+    def observations() -> int:
+        return db.scalar(
+            select(func.count())
+            .select_from(SatelliteObservation)
+            .where(SatelliteObservation.field_id == field.id)
+        )
+
+    # Seeding the same outline again keeps them
+    demo_seed(db)
+    assert observations() == 1
+
+    # A moved outline drops them, so the new outline is downloaded
+    moved = [(lon + 0.001, lat) for lon, lat in FLAKKEBJERG_FIELD.corners]
+    monkeypatch.setattr(
+        demo_seed_module,
+        "FIELDS",
+        [
+            f if f is not FLAKKEBJERG_FIELD else replace(f, corners=moved)
+            for f in FIELDS
+        ],
+    )
+    demo_seed(db)
+
+    db.refresh(field)
+    assert observations() == 0
+    assert field.satellite_checked_from is None
+    assert field.satellite_checked_until is None
 
 
 def test_a_failed_job_is_queued_again(db: Session) -> None:

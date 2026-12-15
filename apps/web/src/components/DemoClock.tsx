@@ -1,6 +1,21 @@
 import { useEffect, useState } from "react";
+import { Clock } from "lucide-react";
 
-import { ApiError, getDemoDate, setDemoDate } from "@/services/fields";
+import { Button } from "@/components/ui/button";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTitle,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { Spinner } from "@/components/ui/spinner";
+
+import {
+  ApiError,
+  DEMO_DATE_CHANGED,
+  getDemoDate,
+  setDemoDate,
+} from "@/services/fields";
 
 // The replayed season (S5-33). The API answers 422 outside it.
 const MIN_DATE = "2025-09-01";
@@ -40,9 +55,9 @@ function formatDisplayDate(iso: string): string {
 }
 
 /**
- * The demo date in the navbar. Every signed-in user sees it. Only a presenter
- * gets the controls to move it, because each move queues a new job for every
- * field in the app.
+ * The demo date in the navbar, on a field's pages. Every signed-in user sees
+ * it. Only a presenter can open the controls to move it, because each move
+ * queues a new job for every field in the app.
  */
 export default function DemoClock({ isPresenter }: { isPresenter: boolean }) {
   const [demoDate, setDemoDateState] = useState("");
@@ -90,6 +105,8 @@ export default function DemoClock({ isPresenter }: { isPresenter: boolean }) {
       setDemoDateState(saved);
       setDraft(saved);
       setUpdating(true);
+      // The open field page reloads and follows the job this move queued
+      window.dispatchEvent(new Event(DEMO_DATE_CHANGED));
     } catch (err: unknown) {
       setDraft(demoDate);
       if (err instanceof ApiError && err.status === 403) {
@@ -103,15 +120,59 @@ export default function DemoClock({ isPresenter }: { isPresenter: boolean }) {
   }
 
   const disabled = busy || !demoDate;
-
-  return (
-    <div className="flex flex-wrap items-center gap-2 text-sm">
+  // A failed first load says so, instead of "Loading..." for good
+  const label = demoDate
+    ? formatDisplayDate(demoDate)
+    : errorMessage
+      ? "Unavailable"
+      : "Loading...";
+  const pill = (
+    <>
+      {updating ? (
+        <Spinner className="size-3" />
+      ) : (
+        <Clock className="size-3" aria-hidden="true" />
+      )}
       <span>
-        Demo date: {demoDate ? formatDisplayDate(demoDate) : "Loading..."}
+        <span className="hidden sm:inline">Demo date · </span>
+        <span className="font-medium text-foreground">{label}</span>
       </span>
+    </>
+  );
+  const pillClass =
+    "inline-flex h-6 items-center gap-1.5 rounded-full bg-muted px-2.5 text-xs text-muted-foreground";
 
-      {isPresenter && (
-        <>
+  if (!isPresenter) {
+    return (
+      <div className={pillClass} title={errorMessage ?? undefined}>
+        {pill}
+      </div>
+    );
+  }
+
+  // The presenter opens the controls from the pill
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            aria-label={`Demo date ${label}, change it`}
+            className={`${pillClass} cursor-pointer hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none`}
+          />
+        }
+      >
+        {pill}
+      </PopoverTrigger>
+      <PopoverContent className="space-y-3">
+        <div>
+          <PopoverTitle>Demo date</PopoverTitle>
+          <p className="text-xs text-muted-foreground">
+            Moving it queues a new prediction for every field.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
           <input
             type="date"
             aria-label="New demo date"
@@ -120,48 +181,56 @@ export default function DemoClock({ isPresenter }: { isPresenter: boolean }) {
             max={MAX_DATE}
             disabled={disabled}
             onChange={(e) => setDraft(e.target.value)}
-            className="rounded border px-2 py-1 text-xs disabled:opacity-60"
+            className="h-8 flex-1 rounded-md border bg-background px-2 text-sm disabled:opacity-60"
           />
-
-          <button
-            type="button"
+          <Button
+            size="sm"
+            focusableWhenDisabled
             disabled={disabled || !draft || draft === demoDate}
             onClick={() => {
               void applyNewDate(draft);
             }}
-            className="rounded border px-2 py-1 text-xs disabled:opacity-60"
           >
             Set
-          </button>
+          </Button>
+        </div>
 
-          <button
-            type="button"
+        <div className="flex gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            className="flex-1"
+            focusableWhenDisabled
             disabled={disabled || demoDate === MAX_DATE}
             onClick={() => {
               void applyNewDate(addDaysIso(demoDate, 7));
             }}
-            className="rounded border px-2 py-1 text-xs disabled:opacity-60"
           >
             +7 days
-          </button>
-
-          <button
-            type="button"
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="flex-1"
+            focusableWhenDisabled
             disabled={disabled || demoDate === MAX_DATE}
             onClick={() => {
               void applyNewDate(addDaysIso(demoDate, 30));
             }}
-            className="rounded border px-2 py-1 text-xs disabled:opacity-60"
           >
             +30 days
-          </button>
-        </>
-      )}
+          </Button>
+        </div>
 
-      {updating && <span className="text-xs">Predictions are updating</span>}
-      {errorMessage && (
-        <span className="text-xs text-destructive">{errorMessage}</span>
-      )}
-    </div>
+        {updating && (
+          <p className="text-xs text-muted-foreground">
+            Predictions are updating
+          </p>
+        )}
+        {errorMessage && (
+          <p className="text-xs text-destructive">{errorMessage}</p>
+        )}
+      </PopoverContent>
+    </Popover>
   );
 }
