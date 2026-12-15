@@ -36,20 +36,34 @@ export default function Navbar() {
       {/* Full width on a field's pages, to line up with the field menu */}
       <nav
         className={cn(
-          "mx-auto flex h-16 items-center justify-between gap-4 px-6",
-          fieldId === null && "max-w-6xl",
+          "mx-auto flex h-16 items-center justify-between",
+          fieldId === null
+            ? "max-w-6xl gap-4 px-6"
+            : // Tighter on a phone, so the field picker fits
+              "gap-2 px-4 sm:gap-4 sm:px-6",
         )}
       >
-        <div className="flex min-w-0 items-center gap-3 overflow-hidden">
+        <div
+          className={cn(
+            "flex min-w-0 items-center overflow-hidden",
+            fieldId === null ? "gap-3" : "gap-2 sm:gap-3",
+          )}
+        >
           <Link
             to="/"
             className="inline-flex shrink-0 items-center gap-2 text-lg font-bold whitespace-nowrap text-primary"
           >
             <Sprout className="size-5" aria-hidden="true" />
-            Smart Agriculture
+            {/* On a field's pages a phone shows the sprout and the field */}
+            <span className={cn(fieldId !== null && "sr-only sm:not-sr-only")}>
+              Smart Agriculture
+            </span>
           </Link>
           {fieldId !== null && user.status === "signed_in" && (
-            <FieldPicker fieldId={fieldId} />
+            <FieldPicker
+              fieldId={fieldId}
+              canCreate={user.emailVerified === true}
+            />
           )}
         </div>
 
@@ -108,7 +122,17 @@ export default function Navbar() {
             // We have no usernames yet, so the email stands in for one
             <DropdownMenu>
               <DropdownMenuTrigger render={<Button variant="ghost" />}>
-                <span className="max-w-24 truncate sm:max-w-48">
+                {/* On a field's pages a phone shows an icon, to leave the
+                    room to the field picker */}
+                {fieldId !== null && (
+                  <UserIcon className="sm:hidden" aria-hidden="true" />
+                )}
+                <span
+                  className={cn(
+                    "max-w-24 truncate sm:max-w-48",
+                    fieldId !== null && "sr-only sm:not-sr-only",
+                  )}
+                >
                   {user.email ?? "Account"}
                 </span>
                 <ChevronDownIcon />
