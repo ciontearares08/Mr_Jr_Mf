@@ -3,8 +3,12 @@
 These routes replace /stub/overview, /stub/timeline and /stub/timeline/details
 and return the same models. Today is the demo date D from app_settings.
 
-Parts that do not exist yet are empty: no ratings (S4-37), no alerts (S6-31),
-no summary (S9-05) and no satellite data (S6-37).
+The overview rates its metrics with api.crop.ratings (S5-32) and runs the
+alert rules on the job's daily rows (S6-31, api.alerts.engine). Both are
+worked out on each read, so no table stores them. A metric is not rated when
+it has no value, and the water ratings and alerts need a known soil
+(api.crop.soils). Parts that do not exist yet are empty: no summary (S9-05)
+and no satellite data (S6-37).
 """
 
 import datetime as dt
@@ -12,7 +16,10 @@ import datetime as dt
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import select
 
+from api.alerts.engine import field_alerts
 from api.auth.permissions import require_role
+from api.crop.ratings import rate
+from api.crop.soils import SoilLimits, job_soil
 from api.db.models.field import Field
 from api.db.models.field_member import FieldRole
 from api.db.models.weather_daily import WeatherDaily
@@ -34,14 +41,13 @@ from api.results import (
     farmer_stages,
     finished_job,
     float_range,
-    most_common,
     newest_finished_job,
     range_on,
     stage_dates,
-    stage_on,
+    timeline_days,
 )
 from api.routers.auth import CurrentUser, DbSession
-from api.schemas.common import Stage
+from api.schemas.common import FloatRange, Rating, Stage
 from api.schemas.job import JobStatus, PendingJob
 from api.schemas.overview import (
     Alerts,
@@ -59,13 +65,15 @@ from api.schemas.timeline import (
     StageBasis,
     StageStatus,
     Timeline,
-    TimelineDay,
     TimelineDetails,
     TimelineStage,
 )
 from api.settings import get_demo_date
 
 router = APIRouter(prefix="/fields", tags=["fields"])
+
+# The stage code of flowering in stages.json, where the LAI is rated
+FLOWERING = "Anthesis"
 
 
 def finished_job_or_409(db: DbSession, field_id: int) -> FinishedJob:
@@ -181,16 +189,9 @@ def field_overview(field_id: int, user: CurrentUser, db: DbSession) -> Overview:
     ]
 
     series = [daily_series(job.days[run.id]) for run in job.runs]
+    soil = job_soil(job)
 
-    def metric(column: str, date: dt.date | None = None) -> Metric:
-        if date is None:
-            # The value at harvest: the last day of each run
-            values = [
-                s[-1].grain_yield for s in series if s and s[-1].grain_yield is not None
-            ]
-            value = float_range(values) if values else None
-        else:
-            value = range_on(series, date, column)
+    def metric(value: FloatRange | None, column: str, rating: Rating | None) -> Metric:
         return Metric(
             updated_at=updated_at,
             stale=stale,
@@ -198,8 +199,14 @@ def field_overview(field_id: int, user: CurrentUser, db: DbSession) -> Overview:
             # for example bone-dry soil
             value=value,
             unit=UNITS[column],
-            rating=None,
+            rating=rating if value is not None else None,
         )
+
+    lai = range_on(series, demo_date, "lai")
+    paw = range_on(series, demo_date, "paw")
+    # The value at harvest: the last day of each run
+    harvest = [s[-1].grain_yield for s in series if s and s[-1].grain_yield is not None]
+    predicted_yield = float_range(harvest) if harvest else None
 
     return Overview(
         as_of=demo_date,
@@ -219,16 +226,59 @@ def field_overview(field_id: int, user: CurrentUser, db: DbSession) -> Overview:
             upcoming=upcoming,
         ),
         metrics=Metrics(
-            lai=metric("lai", demo_date),
-            paw=metric("paw", demo_date),
-            predicted_yield=metric("grain_yield"),
+            lai=metric(lai, "lai", lai_rating(job)),
+            paw=metric(paw, "paw", paw_rating(paw, soil)),
+            predicted_yield=metric(
+                predicted_yield,
+                "grain_yield",
+                yield_rating(predicted_yield),
+            ),
         ),
         weather=weather_on(db, field.cell_id, demo_date),
-        alerts=Alerts(updated_at=updated_at, stale=stale, items=[]),
+        alerts=Alerts(
+            updated_at=updated_at,
+            stale=stale,
+            items=field_alerts(job, demo_date, soil),
+        ),
         summary=None,
         satellite=None,
         pending_job=pending,
     )
+
+
+def lai_rating(job: FinishedJob) -> Rating | None:
+    """Rate the LAI at flowering, the median over the runs that reach it.
+
+    The scale (S4-37) is for the LAI at flowering, so the card's rating says
+    how big the canopy is expected to be then (or was, after flowering), the
+    same way the yield card rates the yield at harvest. None when no run
+    reaches flowering.
+    """
+    values = []
+    for run in job.runs:
+        rows = job.days[run.id]
+        flowering = stage_dates(rows).get(FLOWERING)
+        lai = next((r.lai for r in rows if r.date == flowering), None)
+        if lai is not None:
+            values.append(lai)
+    return rate("lai_at_flowering", float_range(values).median) if values else None
+
+
+def yield_rating(predicted_yield: FloatRange | None) -> Rating | None:
+    """Rate the median yield at harvest, in t/ha (the API reports kg/ha)."""
+    if predicted_yield is None:
+        return None
+    return rate("yield_t_ha", predicted_yield.median / 1000)
+
+
+def paw_rating(paw: FloatRange | None, soil: SoilLimits | None) -> Rating | None:
+    """Rate the root zone water as a share of the most it can hold for the plant.
+
+    paw is already the water above LL15, so the share is paw / (DUL - LL15).
+    """
+    if paw is None or soil is None:
+        return None
+    return rate("usable_water_pct", paw.median / soil.available_water_mm * 100)
 
 
 def sowing(field: Field, job: FinishedJob, demo_date: dt.date) -> Sowing:
@@ -324,25 +374,7 @@ def field_timeline_details(
     demo_date = get_demo_date(db)
     job, _ = shown_job(db, field, demo_date)
 
-    rows = [job.days[run.id] for run in job.runs]
-    series = [daily_series(run_rows) for run_rows in rows]
-    dates = sorted({day.date for run_series in series for day in run_series})
-
-    days = []
-    for date in dates:
-        stages = [stage for r in rows if (stage := stage_on(r, date)) is not None]
-        zadoks = range_on(series, date, "zadoks")
-        values = {column: range_on(series, date, column) for column in UNITS}
-        if not stages or zadoks is None or None in values.values():
-            continue  # a day without data in any run is left out
-        days.append(
-            TimelineDay(
-                date=date,
-                stage_code=most_common(stages),
-                zadoks=zadoks.median,
-                **values,
-            )
-        )
+    days = timeline_days(job)
 
     return TimelineDetails(
         updated_at=job.finished_at,

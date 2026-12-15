@@ -295,16 +295,74 @@ def test_overview_with_one_run(
     lai = data["metrics"]["lai"]
     assert lai["value"]["min"] == lai["value"]["median"] == lai["value"]["max"] > 0
     assert lai["unit"] == "m²/m²"
-    assert lai["rating"] is None
+    # The LAI is rated at flowering: 254 of 314 days * 6 = 4.85
+    assert lai["rating"] == "good"
     assert data["metrics"]["paw"]["value"]["median"] == 165.0
     assert data["metrics"]["paw"]["unit"] == "mm"
+    # 165 of the 187 mm that Flakkebjerg's root zone holds is 88 %
+    assert data["metrics"]["paw"]["rating"] == "great"
     assert data["metrics"]["predicted_yield"]["value"]["median"] == 7000.0
+    assert data["metrics"]["predicted_yield"]["rating"] == "good"
 
+    # Moist soil, no waterlogging and no sensitive stage before 29 March
     assert data["alerts"]["items"] == []
     assert data["summary"] is None
     assert data["satellite"] is None
     # No weather is stored for this field's cell
     assert data["weather"] is None
+
+
+def test_overview_alerts_for_dry_soil_waterlogging_and_a_sensitive_stage(
+    client: TestClient, db: Session, field_id: int, owner: dict[str, str]
+) -> None:
+    demo_date = dt.date(2026, 3, 20)
+    db.get(AppSetting, 1).demo_date = demo_date
+    run = add_run(db, field_id, uuid.uuid4(), demo_date=demo_date)
+    for row in run_days(db, run):
+        if dt.date(2026, 3, 21) <= row.date <= dt.date(2026, 3, 23):
+            # 19 mm of 187 mm is 10 %, below the critical 25 %
+            row.paw = [2.0, 2.0, 5.0, 5.0, 5.0, 5.0, 5.0]
+        if dt.date(2026, 3, 25) <= row.date <= dt.date(2026, 3, 27):
+            # Above DUL + 0.8 * (SAT - DUL) = 0.372 in the top layer
+            row.sw = [0.39] * 7
+    db.flush()
+
+    data = overview(client, field_id, owner)
+
+    items = data["alerts"]["items"]
+    assert [(a["rule"], a["severity"]) for a in items] == [
+        ("soil_water_low", "critical"),
+        ("waterlogging", "critical"),
+        ("sensitive_stage", "warning"),
+    ]
+    assert [a["id"] for a in items] == [1, 2, 3]
+    dry, wet, stage = items
+    assert dry["title"] == "Low soil water"
+    assert dry["reason"] == "The soil is expected to be dry from 21 to 23 March."
+    assert dry["action"] == "Consider whether the field needs irrigation."
+    assert dry["opened_on"] == "2026-03-20"
+    assert (
+        wet["reason"] == "The soil is expected to be waterlogged from 25 to 27 March."
+    )
+    # Maximum spikelet primordia starts on 1 April, inside the 14 days
+    assert stage["reason"].endswith("is expected on 1 April.")
+    assert dry["uncertainty"].startswith("Based on one simulated weather season.")
+    # On the demo date itself the soil is still moist
+    assert data["metrics"]["paw"]["rating"] == "great"
+
+
+def test_overview_without_a_known_soil_rates_no_water(
+    client: TestClient, db: Session, field_id: int, owner: dict[str, str]
+) -> None:
+    run = add_run(db, field_id, uuid.uuid4())
+    run.inputs = {**run.inputs, "soil_profile": "Atlantis"}
+    db.flush()
+
+    data = overview(client, field_id, owner)
+
+    assert data["metrics"]["paw"]["value"]["median"] == 165.0
+    assert data["metrics"]["paw"]["rating"] is None
+    assert data["metrics"]["predicted_yield"]["rating"] == "good"
 
 
 def test_overview_ranges_over_several_runs(

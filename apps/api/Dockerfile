@@ -29,7 +29,7 @@ FROM python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefee
 RUN pip install --no-cache-dir uv==0.12.22
 
 # The code keeps the repo layout: main.py finds the repo's .env four folders
-# up, and results.py and the stubs read apps/sim/models/stages.json.
+# up, and the API reads stages.json and dk_soils_7layer.json in apps/sim/models.
 WORKDIR /workspace/apps/api
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
@@ -43,6 +43,8 @@ COPY apps/api/src ./src
 COPY apps/api/alembic ./alembic
 COPY apps/api/alembic.ini ./
 COPY apps/sim/models/stages.json /workspace/apps/sim/models/stages.json
+# The soil limits for the water ratings and alerts (api.crop.soils)
+COPY apps/sim/models/dk_soils_7layer.json /workspace/apps/sim/models/dk_soils_7layer.json
 RUN uv sync --frozen --no-dev
 
 # The built web app, where api/site.py looks for it (WEB_DIST)

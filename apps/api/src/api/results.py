@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 from api.db.models.simulation import SimulationDaily, SimulationRun
 from api.jobs.status import done_runs, job_is_done
 from api.schemas.common import DateRange, FloatRange
+from api.schemas.timeline import TimelineDay
 
 # The stage list of the sim service, with the farmer names and notes (S3-08, S3-13)
 STAGES_PATH = Path(__file__).resolve().parents[3] / "sim" / "models" / "stages.json"
@@ -310,3 +311,31 @@ def range_on(
 def most_common(values: Sequence[str]) -> str:
     """Return the most common value. A tie goes to the first one seen."""
     return Counter(values).most_common(1)[0][0]
+
+
+def timeline_days(job: FinishedJob) -> list[TimelineDay]:
+    """Return the days of a job with their range over the runs.
+
+    A day without data in any run is left out. The timeline details and the
+    soil water alert (S6-31) read these days.
+    """
+    rows = [job.days[run.id] for run in job.runs]
+    series = [daily_series(run_rows) for run_rows in rows]
+    dates = sorted({day.date for run_series in series for day in run_series})
+
+    days = []
+    for date in dates:
+        stages = [stage for r in rows if (stage := stage_on(r, date)) is not None]
+        zadoks = range_on(series, date, "zadoks")
+        values = {column: range_on(series, date, column) for column in UNITS}
+        if not stages or zadoks is None or None in values.values():
+            continue
+        days.append(
+            TimelineDay(
+                date=date,
+                stage_code=most_common(stages),
+                zadoks=zadoks.median,
+                **values,
+            )
+        )
+    return days

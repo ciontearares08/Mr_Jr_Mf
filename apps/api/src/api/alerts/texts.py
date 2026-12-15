@@ -1,8 +1,9 @@
 """Text for the farmer: one title and one sentence per alert, and a summary.
 
 alert_text() works on a rule result (AlertDict in api.alerts.rules), so the
-dates in the sentence are the alert's own. The alerts engine (S6-31) stores
-that title and sentence with the alert, and field_summary() reads them back.
+dates in the sentence are the alert's own. alert_parts() gives the same text
+as a reason and an action, for the overview's alert cards (S6-31), and
+field_summary() reads the reason back from the overview.
 """
 
 import datetime as dt
@@ -41,15 +42,22 @@ def stage_name(code: str) -> str:
 
 def alert_text(alert: AlertDict) -> tuple[str, str]:
     """Return a short title and one sentence for a rule result."""
+    title, reason, action = alert_parts(alert)
+    return title, f"{reason} {action}"
+
+
+def alert_parts(alert: AlertDict) -> tuple[str, str, str]:
+    """Return the title, the reason and the action for a rule result.
+
+    The overview shows the reason and the action apart (S6-31).
+    """
     start, end = alert["start_date"], alert["end_date"]
 
     if alert["type"] == AlertRule.soil_water_low:
         return (
             "Low soil water",
-            (
-                f"The soil is expected to be dry {date_span(start, end, period=True)}. "
-                "Consider whether the field needs irrigation."
-            ),
+            f"The soil is expected to be dry {date_span(start, end, period=True)}.",
+            "Consider whether the field needs irrigation.",
         )
 
     if alert["type"] == AlertRule.waterlogging:
@@ -57,18 +65,17 @@ def alert_text(alert: AlertDict) -> tuple[str, str]:
             "Waterlogging risk",
             (
                 "The soil is expected to be waterlogged "
-                f"{date_span(start, end, period=True)}. Check the field drainage."
+                f"{date_span(start, end, period=True)}."
             ),
+            "Check the field drainage.",
         )
 
     if alert["type"] == AlertRule.sensitive_stage:
         name = stage_name(alert["stage"])
         return (
             f"{name} expected soon",
-            (
-                f"{name} is expected {date_span(start, end, period=False)}. "
-                "Drought or waterlogging around this stage lowers the yield most."
-            ),
+            f"{name} is expected {date_span(start, end, period=False)}.",
+            "Drought or waterlogging around this stage lowers the yield most.",
         )
 
     raise ValueError(f"Unsupported alert type: {alert['type']}")

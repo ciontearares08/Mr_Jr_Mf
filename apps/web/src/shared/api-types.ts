@@ -852,7 +852,7 @@ export interface components {
             value: components["schemas"]["FloatRange"] | null;
             /** Unit */
             unit: string;
-            /** @description None until the rating scales exist (S4-37) */
+            /** @description None when the metric has no value or no scale fits it: LAI is rated at flowering, PAW needs a known soil */
             rating: components["schemas"]["Rating"] | null;
         };
         /** Metrics */

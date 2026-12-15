@@ -73,7 +73,10 @@ class Metric(SourceInfo):
     value: FloatRange | None = Field(description="None when no run has a value")
     unit: str
     rating: Rating | None = Field(
-        description="None until the rating scales exist (S4-37)"
+        description=(
+            "None when the metric has no value or no scale fits it: "
+            "LAI is rated at flowering, PAW needs a known soil"
+        )
     )
 
 
