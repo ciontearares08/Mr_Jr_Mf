@@ -5,12 +5,12 @@ import json
 
 import pytest
 
-from sim.apsim import MODEL_PATH, _template_simulation
+from sim.apsim import MODEL_PATH, template_simulation
 from sim.soils import DEFAULT_SOIL, _only, load_soils, set_soil, soil_names
 
 
 def model_simulation() -> dict:
-    return _template_simulation(json.loads(MODEL_PATH.read_text(encoding="utf-8")))
+    return template_simulation(json.loads(MODEL_PATH.read_text(encoding="utf-8")))
 
 
 def flat(node: dict, path: str = "") -> dict[str, object]:
