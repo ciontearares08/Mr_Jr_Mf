@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from sim.routers.health import router as health_router
+from sim.routers.model_info import router as model_info_router
 from sim.routers.simulate import router as simulate_router
 from sim.simulate import BUSY_RETRY_AFTER_SECONDS, SimBusy
 
@@ -17,6 +18,7 @@ app.add_middleware(
 )
 
 app.include_router(health_router)
+app.include_router(model_info_router)
 app.include_router(simulate_router)
 
 
