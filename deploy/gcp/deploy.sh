@@ -6,6 +6,10 @@
 #   bash deploy/gcp/deploy.sh
 # Google sign-in is on when google-login.sh has stored its secrets.
 # GOOGLE_SIGN_IN=off bash deploy/gcp/deploy.sh deploys without it.
+# The confirmation emails are on when email.sh has stored its secrets.
+# EMAIL=off bash deploy/gcp/deploy.sh deploys without them.
+# The Sentinel-2 downloads are on when copernicus.sh has stored its secrets.
+# SENTINEL2=off bash deploy/gcp/deploy.sh deploys without them.
 #
 # The images are built by Cloud Build, so nothing is built or pushed from your
 # machine. Each deploy tags the images with the current git commit.
@@ -118,12 +122,19 @@ SITE_URL="$(gcloud run services describe "${API_SERVICE}" --region="${REGION}" \
 if [[ -n "${SITE_URL}" ]]; then
     site_env="${site_env},APP_URL=${SITE_URL}"
 fi
+# True when the secret has a version that is turned on. Cloud Run reads
+# :latest, so a secret with no version, or with every version turned off,
+# fails the deploy even though gcloud secrets describe finds it.
+secret_usable() {
+    [[ -n "$(gcloud secrets versions list "$1" --filter="state=ENABLED" \
+        --limit=1 --format="value(name)" 2>/dev/null)" ]]
+}
 # Google sign-in, once google-login.sh has stored its secrets.
 # GOOGLE_SIGN_IN=off deploys without it, so the secrets can then be deleted
 # without breaking the running revision, which still reads them.
 google_secrets=0
 for secret in "${SECRET_GOOGLE_CLIENT_ID}" "${SECRET_GOOGLE_CLIENT_SECRET}" "${SECRET_SESSION}"; do
-    if gcloud secrets describe "${secret}" >/dev/null 2>&1; then
+    if secret_usable "${secret}"; then
         google_secrets=$((google_secrets + 1))
     fi
 done
@@ -141,6 +152,48 @@ elif [[ ${google_secrets} -gt 0 ]]; then
     echo "   Warning: Google sign-in stays off, a secret is missing. Run: bash deploy/gcp/google-login.sh" >&2
 else
     echo "   Google sign-in off (run google-login.sh to turn it on)"
+fi
+# Confirmation emails (S9-04), once email.sh has stored its secrets. Without
+# them, new users with a password stay unconfirmed and cannot create fields.
+# The API needs APP_URL for the link in the email, so the site must exist.
+email_secrets=0
+for secret in "${SECRET_SMTP_USERNAME}" "${SECRET_MAIL_FROM}" "${SECRET_SMTP_PASSWORD}"; do
+    if secret_usable "${secret}"; then
+        email_secrets=$((email_secrets + 1))
+    fi
+done
+if [[ "${EMAIL:-on}" == "off" ]]; then
+    echo "   Emails off (EMAIL=off)"
+elif [[ ${email_secrets} -eq 3 && -n "${SITE_URL}" ]]; then
+    echo "   Emails on, with links to ${SITE_URL}"
+    site_secrets="${site_secrets},SMTP_USERNAME=${SECRET_SMTP_USERNAME}:latest,MAIL_FROM=${SECRET_MAIL_FROM}:latest,SMTP_PASSWORD=${SECRET_SMTP_PASSWORD}:latest"
+elif [[ ${email_secrets} -eq 3 ]]; then
+    echo "   Warning: emails stay off until the next deploy, once the site exists" >&2
+elif [[ ${email_secrets} -gt 0 ]]; then
+    # The API would refuse to start with only some of the settings
+    echo "   Warning: emails stay off, a secret is missing. Run: bash deploy/gcp/email.sh" >&2
+else
+    echo "   Emails off (run email.sh to turn them on)"
+fi
+# Sentinel-2 downloads (S6-37), once copernicus.sh has stored its secrets.
+# Without them the site still runs and shows the indices that are stored.
+# SENTINEL2=off deploys without them, so the secrets can then be deleted
+# without breaking the running revision, which still reads them.
+copernicus_secrets=0
+for secret in "${SECRET_COPERNICUS_CLIENT_ID}" "${SECRET_COPERNICUS_CLIENT_SECRET}"; do
+    if secret_usable "${secret}"; then
+        copernicus_secrets=$((copernicus_secrets + 1))
+    fi
+done
+if [[ "${SENTINEL2:-on}" == "off" ]]; then
+    echo "   Sentinel-2 downloads off (SENTINEL2=off)"
+elif [[ ${copernicus_secrets} -eq 2 ]]; then
+    echo "   Sentinel-2 downloads on"
+    site_secrets="${site_secrets},COPERNICUS_CLIENT_ID=${SECRET_COPERNICUS_CLIENT_ID}:latest,COPERNICUS_CLIENT_SECRET=${SECRET_COPERNICUS_CLIENT_SECRET}:latest"
+elif [[ ${copernicus_secrets} -eq 1 ]]; then
+    echo "   Warning: Sentinel-2 downloads stay off, a secret is missing. Run: bash deploy/gcp/copernicus.sh" >&2
+else
+    echo "   Sentinel-2 downloads off (run copernicus.sh to turn them on)"
 fi
 gcloud run deploy "${API_SERVICE}" \
     --image="${API_IMAGE}" \

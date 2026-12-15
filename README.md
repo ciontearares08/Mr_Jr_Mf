@@ -144,6 +144,25 @@ GOOGLE_SIGN_IN=off bash deploy/gcp/deploy.sh
 for s in google-client-id google-client-secret session-secret-key; do gcloud secrets delete "$s" --quiet; done
 ```
 
+## Confirmation emails
+
+New users get an email with a link that confirms their address (S9-04). Until they confirm it, they cannot create a field. Users who sign in with Google count as confirmed. On the cloud the emails are off until you turn them on once. The site sends them through Brevo's SMTP relay.
+
+1. Run the script. It asks for the Brevo SMTP login (Brevo, SMTP & API, SMTP tab) and the sender, which must be verified in Brevo. When the `smtp-password` secret exists already, it keeps that key. Otherwise it asks for the key at a hidden prompt. `REPLACE_KEY=1` asks for a new key:
+   ```bash
+   bash deploy/gcp/email.sh
+   ```
+2. Deploy again. `deploy.sh` sees the three secrets and prints `Emails on` in step 4:
+   ```bash
+   bash deploy/gcp/deploy.sh
+   ```
+3. Register a new account, open the link in the email, and choose Confirm. The note at the top of the page goes away. Look in the spam folder too, because the sender is a `@gmail.com` address.
+
+To turn the emails off again, deploy without them. The secrets can stay, and the next deploy without `EMAIL=off` turns the emails on again:
+```bash
+EMAIL=off bash deploy/gcp/deploy.sh
+```
+
 ## Check that it works
 
 ```bash
@@ -166,10 +185,28 @@ The secrets are in Secret Manager, not in the repo:
 | `demo-presenter-password`, `demo-farmer-password` | Demo seed | `seed.sh`, typed at a hidden prompt |
 | `google-client-id`, `google-client-secret` | Site, for Google sign-in | `google-login.sh`, copied from the OAuth client in the Cloud console (the secret at a hidden prompt) |
 | `session-secret-key` | Site: signs the short cookie between the redirect to Google and the callback | `google-login.sh`, random |
+| `smtp-username`, `mail-from` | Site: the Brevo SMTP login and the sender of the confirmation emails | `email.sh` |
+| `smtp-password` | Site: the Brevo SMTP key | `email.sh` at a hidden prompt, or made by hand before it |
+| `copernicus-client-id`, `copernicus-client-secret` | Site, for the Sentinel-2 downloads | `copernicus.sh`, copied from the OAuth client in the Copernicus Data Space (the secret at a hidden prompt) |
 
 Each secret can only be read by the service accounts that use it. The scripts pass secrets through pipes, never as command-line arguments, because gcloud writes every argument to its log files. `gcloud info --format='value(logs.logs_dir)'` shows where they are. Keep it that way when you add a secret.
 
-The DMI API needs no key. The Copernicus key comes with S6-37: create the secret `copernicus-key` as the comment in `setup.sh` shows, and add it to `--set-secrets` in `deploy.sh`.
+The DMI API needs no key.
+
+## Sentinel-2 downloads
+
+The satellite indices (S6-37) come from the Copernicus Data Space. Without its OAuth client the site runs as before and shows only the indices that are stored.
+
+1. Sign in at https://shapps.dataspace.copernicus.eu/dashboard/ with a Copernicus Data Space account. Under User settings, OAuth clients, choose Create and copy the client ID and the secret (the secret is shown only once).
+2. Store them and deploy again. `deploy.sh` prints `Sentinel-2 downloads on` in step 4:
+   ```bash
+   bash deploy/gcp/copernicus.sh
+   bash deploy/gcp/deploy.sh
+   ```
+
+To turn the downloads off again, deploy with `SENTINEL2=off bash deploy/gcp/deploy.sh` before you delete the two secrets; the running site reads them until then.
+
+Locally, put the same two values in `.env` as `COPERNICUS_CLIENT_ID` and `COPERNICUS_CLIENT_SECRET`.
 
 ## Security in short
 

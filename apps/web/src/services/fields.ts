@@ -6,6 +6,7 @@ type Schemas = components["schemas"];
 export type FieldCreate = Schemas["FieldCreate"];
 export type FieldCreated = Schemas["FieldCreated"];
 export type JobRead = Schemas["JobRead"];
+export type FieldRead = Schemas["FieldRead"];
 
 /* An answer of the API that is not 2xx. message is the API's own detail, for
   example "The field is outside Denmark..." (422) or "Job not found" (404). */
@@ -35,6 +36,10 @@ export async function getDemoDate(): Promise<string> {
   return json<string>(await apiFetch("/settings/demo-date"));
 }
 
+/* Sent on window after the demo date moved. The field pages load their data
+  again, then follow the job the move queued (useFieldResults). */
+export const DEMO_DATE_CHANGED = "demo-date-changed";
+
 /* Moves the demo date (PUT /settings/demo-date) and returns the new one. Only
   a presenter can do it (403 for everyone else). The API queues a new job for
   every field, so send one request per change. */
@@ -56,6 +61,13 @@ export async function createField(body: FieldCreate): Promise<FieldCreated> {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),
+  );
+}
+
+// One field the user is a member of (GET /fields/{id}), 404 for any other
+export async function getField(fieldId: string): Promise<FieldRead> {
+  return json<FieldRead>(
+    await apiFetch(`/fields/${encodeURIComponent(fieldId)}`),
   );
 }
 
