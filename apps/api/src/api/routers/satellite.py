@@ -24,7 +24,10 @@ def read_satellite(field_id: int, user: CurrentUser, db: DbSession) -> Satellite
     """
     field, _role = require_role(field_id, user, db, FieldRole.viewer)
     demo_date = get_demo_date(db)
-    update_observations(db, field, demo_date)
+    # Read before the download. It commits, and reading the expired field after
+    # that fails when another request deleted the field meanwhile.
+    first_day = season_start(field)
+    complete = update_observations(db, field, demo_date)
     query = (
         select(SatelliteObservation)
         .where(
@@ -36,11 +39,11 @@ def read_satellite(field_id: int, user: CurrentUser, db: DbSession) -> Satellite
         .order_by(SatelliteObservation.date)
     )
     # Rows of an earlier season, or from before a sowing date that moved later
-    first_day = season_start(field)
     if first_day is not None:
         query = query.where(SatelliteObservation.date >= first_day)
     rows = db.scalars(query)
     return SatelliteSeries(
+        complete=complete,
         observations=[
             SatelliteObservationRead(
                 date=row.date,
@@ -50,5 +53,5 @@ def read_satellite(field_id: int, user: CurrentUser, db: DbSession) -> Satellite
                 ndwi=row.ndwi,
             )
             for row in rows
-        ]
+        ],
     )

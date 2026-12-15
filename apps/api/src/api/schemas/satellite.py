@@ -19,6 +19,13 @@ class SatelliteSeries(BaseModel):
     observations: list[SatelliteObservationRead] = Field(
         description="Clear dates up to the demo date, oldest first"
     )
+    complete: bool = Field(
+        description=(
+            "False when some days of the season are not downloaded yet: another "
+            "request is downloading them, the last download failed, or the "
+            "downloads are off. The page can then ask again later."
+        )
+    )
     check: None = Field(
         default=None, description="The check against the simulation, from S6-38"
     )

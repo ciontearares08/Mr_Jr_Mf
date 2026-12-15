@@ -151,27 +151,28 @@ def _end_download(field_id: int, failed: bool) -> None:
 
 def update_observations(
     db: Session, field: Field, demo_date: dt.date, today: dt.date | None = None
-) -> None:
+) -> bool:
     """Download and store the days of the field's season that were not asked
-    for yet.
+    for yet. True when every day of the season is now asked for, False when
+    the stored days still miss some.
 
     Does nothing without Copernicus credentials, while another request of this
     process downloads the same field, or for a while after a failed download.
     The transaction is committed before the first download, so no database
-    connection waits on Copernicus. Failures are logged; the page then shows
-    what is stored.
+    connection waits on Copernicus, and the field object is expired after it.
+    Failures are logged; the page then shows what is stored.
     """
-    if not sentinel.ENABLED:
-        return
     season = season_days(field, demo_date, today or dt.datetime.now(dt.UTC).date())
     if season is None:
-        return
+        return True
     checked = None
     if field.satellite_checked_from and field.satellite_checked_until:
         checked = (field.satellite_checked_from, field.satellite_checked_until)
     ranges = list(ranges_to_fetch(season, checked))
     if not ranges:
-        return
+        return True
+    if not sentinel.ENABLED:
+        return False
     # Read what the download needs, then end the transaction. Reading the
     # field after the commit would start a new one.
     field_id = field.id
@@ -180,8 +181,9 @@ def update_observations(
     db.commit()
 
     if not _start_download(field_id):
-        return
+        return False
     failed = True
+    complete = False
     try:
         for request in ranges:
             band_means = sentinel.fetch_band_means(polygon, *request)
@@ -223,6 +225,8 @@ def update_observations(
                     insert(SatelliteObservation).values(rows).on_conflict_do_nothing()
                 )
             db.commit()
+        else:
+            complete = True
         failed = False
     except (sentinel.SentinelError, httpx.HTTPError) as error:
         logger.warning(
@@ -235,3 +239,4 @@ def update_observations(
         db.rollback()
     finally:
         _end_download(field_id, failed)
+    return complete

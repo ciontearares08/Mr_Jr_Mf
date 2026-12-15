@@ -17,6 +17,7 @@ is stored.
 """
 
 import datetime as dt
+import logging
 import math
 import os
 import threading
@@ -36,6 +37,8 @@ TOKEN_URL = (
     "/auth/realms/CDSE/protocol/openid-connect/token"
 )
 STATISTICS_URL = "https://sh.dataspace.copernicus.eu/statistics/v1"
+
+logger = logging.getLogger(__name__)
 
 CLIENT_ID = os.environ.get("COPERNICUS_CLIENT_ID", "").strip()
 CLIENT_SECRET = os.environ.get("COPERNICUS_CLIENT_SECRET", "").strip()
@@ -183,14 +186,22 @@ def parse_statistics(body: dict, pixels: int) -> list[BandMeans]:
 
     pixels is the field's pixel count (field_pixels). The clear fraction is the
     clear pixels over it, cut to 1 in case the API counts an edge pixel more.
+
+    A day with an error is left out and logged, and the other days are kept.
+    Raising here would fail the whole range each time, so one day that always
+    fails would stop every later day of the field. The day is not asked again.
     """
     if body.get("status") not in (None, "OK"):
         raise SentinelError(f"Statistical API status {body.get('status')!r}")
     result = []
     for interval in body.get("data", []):
         if "error" in interval:
-            # A day that failed is not stored, so the next request asks again
-            raise SentinelError(f"Statistical API error: {interval['error']}")
+            logger.warning(
+                "Statistical API left out %s: %s",
+                interval.get("interval", {}).get("from", "a day"),
+                interval["error"],
+            )
+            continue
         day = dt.date.fromisoformat(interval["interval"]["from"][:10])
         bands = interval["outputs"]["reflectance"]["bands"]
         stats = [bands[f"B{i}"]["stats"] for i in range(len(BANDS))]
@@ -260,14 +271,18 @@ def fetch_band_means(
     client = client or httpx.Client()
     try:
         polygon_utm = to_utm(polygon)
-        response = client.post(
-            STATISTICS_URL,
-            json=statistics_request(polygon_utm, start, end),
-            headers={"Authorization": f"Bearer {_token.get(client)}"},
-            timeout=REQUEST_TIMEOUT_SECONDS,
-        )
-        if response.status_code == 401:
-            # The token ended early. The next call gets a new one.
+        request = statistics_request(polygon_utm, start, end)
+        for attempt in range(2):
+            response = client.post(
+                STATISTICS_URL,
+                json=request,
+                headers={"Authorization": f"Bearer {_token.get(client)}"},
+                timeout=REQUEST_TIMEOUT_SECONDS,
+            )
+            if response.status_code != 401 or attempt == 1:
+                break
+            # The token ended early. Sign in again and send the request once
+            # more, so the field does not wait as after a failed download.
             _token.clear()
         if response.status_code != 200:
             raise SentinelError(

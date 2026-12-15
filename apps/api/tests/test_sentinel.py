@@ -87,11 +87,18 @@ def test_a_partly_cloudy_day_is_not_clear() -> None:
     assert not means.is_clear
 
 
-def test_a_failed_day_raises_so_nothing_is_stored() -> None:
-    body = {"data": [{"interval": {"from": "2026-05-04T00:00:00Z"}, "error": "x"}]}
+def test_a_failed_day_is_left_out_and_the_other_days_are_kept() -> None:
+    # A day that always fails must not stop the days after it
+    body = {
+        "data": [
+            {"interval": {"from": "2026-05-04T00:00:00Z"}, "error": "x"},
+            interval("2026-05-06", CLEAR_MEANS),
+        ]
+    }
 
-    with pytest.raises(SentinelError):
-        sentinel.parse_statistics(body, PIXELS)
+    means = sentinel.parse_statistics(body, PIXELS)
+
+    assert [m.date for m in means] == [dt.date(2026, 5, 6)]
 
 
 def test_date_ranges_cover_every_day_once() -> None:
@@ -172,6 +179,45 @@ def test_fetch_raises_when_the_api_refuses(credentials: None) -> None:
     with (
         httpx.Client(transport=httpx.MockTransport(handler)) as client,
         pytest.raises(SentinelError, match="429"),
+    ):
+        sentinel.fetch_band_means(
+            FIELD, dt.date(2026, 5, 1), dt.date(2026, 5, 2), client
+        )
+
+
+def test_a_token_that_ended_early_is_replaced_once(credentials: None) -> None:
+    tokens = iter(["old", "new"])
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/token"):
+            calls.append("token")
+            return httpx.Response(
+                200, json={"access_token": next(tokens), "expires_in": 600}
+            )
+        calls.append(request.headers["Authorization"])
+        if request.headers["Authorization"] == "Bearer old":
+            return httpx.Response(401, text="Token expired")
+        return httpx.Response(200, json={"data": [interval("2026-05-01", CLEAR_MEANS)]})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        means = sentinel.fetch_band_means(
+            FIELD, dt.date(2026, 5, 1), dt.date(2026, 5, 2), client
+        )
+
+    assert calls == ["token", "Bearer old", "token", "Bearer new"]
+    assert [m.date for m in means] == [dt.date(2026, 5, 1)]
+
+
+def test_a_second_401_raises(credentials: None) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/token"):
+            return httpx.Response(200, json={"access_token": "t", "expires_in": 600})
+        return httpx.Response(401, text="Unauthorized")
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        pytest.raises(SentinelError, match="401"),
     ):
         sentinel.fetch_band_means(
             FIELD, dt.date(2026, 5, 1), dt.date(2026, 5, 2), client

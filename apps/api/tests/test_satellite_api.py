@@ -10,7 +10,7 @@ from collections.abc import Callable
 import pytest
 from conftest import SignUp
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from api.db.models.app_setting import AppSetting
@@ -137,6 +137,7 @@ def test_returns_the_clear_dates_up_to_the_demo_date(
     body = satellite(client, field_id, owner)
 
     assert download.asked() == (SOWING_DATE, DEMO_DATE)
+    assert body["complete"] is True
     assert body["check"] is None
     assert [o["date"] for o in body["observations"]] == ["2026-03-10", "2026-04-20"]
     first = body["observations"][0]
@@ -216,9 +217,12 @@ def test_a_failed_download_shows_the_stored_dates_and_tries_again(
     body = satellite(client, field_id, owner)
 
     assert body["observations"] == []
+    assert body["complete"] is False
     assert checked(db, field_id) == (None, None)
     download.fail_from = None
-    assert len(satellite(client, field_id, owner)["observations"]) == 2
+    body = satellite(client, field_id, owner)
+    assert len(body["observations"]) == 2
+    assert body["complete"] is True
     assert download.calls[-1][1] == DEMO_DATE
 
 
@@ -254,7 +258,10 @@ def test_without_credentials_nothing_is_downloaded(
 ) -> None:
     monkeypatch.setattr(sentinel, "ENABLED", False)
 
-    assert satellite(client, field_id, owner)["observations"] == []
+    body = satellite(client, field_id, owner)
+
+    assert body["observations"] == []
+    assert body["complete"] is False
     assert download.calls == []
 
 
@@ -300,6 +307,8 @@ def test_a_field_that_downloads_is_not_downloaded_again_at_the_same_time(
 
     assert download.calls == []
     assert body["observations"] == []
+    # The page can tell that more dates are coming
+    assert body["complete"] is False
 
 
 def test_an_earlier_sowing_date_asks_only_for_the_new_days(
@@ -439,4 +448,24 @@ def test_a_range_moved_on_by_another_request_is_not_overwritten(
     satellite(client, field_id, owner)
 
     assert checked(db, field_id) == (SOWING_DATE, DEMO_DATE)
+    assert len(download.calls) == 1
+
+
+def test_a_field_deleted_during_the_download_gives_no_server_error(
+    client: TestClient,
+    db: Session,
+    field_id: int,
+    owner: dict[str, str],
+    download: FakeDownload,
+) -> None:
+    def delete_field() -> None:
+        # Another request deletes the field while Copernicus answers
+        db.execute(delete(Field).where(Field.id == field_id))
+        db.commit()
+
+    download.meanwhile = delete_field
+    body = satellite(client, field_id, owner)
+
+    assert body["observations"] == []
+    assert body["complete"] is False
     assert len(download.calls) == 1
