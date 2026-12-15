@@ -36,7 +36,9 @@ EMAIL_ENABLED = bool(SMTP_USERNAME)
 if EMAIL_ENABLED:
     # With sending on, both must be set. A KeyError at start is clearer than
     # emails that fail later.
-    SMTP_PASSWORD = os.environ["SMTP_PASSWORD"]
+    # Stripped like the others: a key stored with echo ends in a newline, and
+    # Brevo then refuses the login.
+    SMTP_PASSWORD = os.environ["SMTP_PASSWORD"].strip()
     # The sender the user sees, for example "Wheat app <name@example.com>".
     # It must be verified in Brevo.
     MAIL_FROM = os.environ["MAIL_FROM"].strip()
