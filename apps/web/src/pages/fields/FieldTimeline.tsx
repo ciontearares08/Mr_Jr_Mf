@@ -1,11 +1,15 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useParams } from "react-router-dom";
 
-import { Spinner } from "@/components/ui/spinner";
+import {
+  PendingJobNote,
+  ReloadErrorNote,
+  ResultsPlaceholder,
+} from "@/components/overview/ResultsStatus";
+import { useFieldResults } from "@/hooks/useFieldResults";
 import {
   getTimeline,
   type DateRange,
-  type Timeline,
   type TimelineStage,
 } from "@/services/fieldData";
 
@@ -156,32 +160,8 @@ function StageRow({
 
 export default function FieldTimeline() {
   const { id } = useParams();
-  const [data, setData] = useState<Timeline | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let active = true;
-
-    getTimeline()
-      .then((res) => {
-        if (!active) return;
-        setError(null);
-        setData(res);
-      })
-      .catch((err: unknown) => {
-        if (!active) return;
-        setData(null);
-        setError(
-          err instanceof Error ? err.message : "Failed to load timeline",
-        );
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [id]);
-
-  const loading = data === null && error === null;
+  const result = useFieldResults(id, getTimeline);
+  const data = result.status === "ready" ? result.data : null;
 
   const axis = useMemo(() => {
     if (!data) return null;
@@ -231,22 +211,16 @@ export default function FieldTimeline() {
         </span>
       </div>
 
-      {loading && (
-        <div className="flex min-h-40 items-center justify-center">
-          <Spinner className="size-8 text-primary" />
-        </div>
+      <ResultsPlaceholder result={result} what="timeline" />
+
+      {result.status === "ready" && (
+        <>
+          <ReloadErrorNote message={result.reloadError} />
+          <PendingJobNote job={result.data.pending_job} />
+        </>
       )}
 
-      {error && (
-        <div
-          role="alert"
-          className="rounded-lg border border-destructive/50 bg-destructive/10 p-4 text-sm text-destructive"
-        >
-          Could not load timeline: {error}
-        </div>
-      )}
-
-      {!loading && !error && data && axis && (
+      {data && axis && (
         <div className="space-y-2.5">
           {data.stages.length === 0 ? (
             <p className="text-sm text-muted-foreground">

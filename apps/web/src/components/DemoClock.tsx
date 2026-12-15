@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
 
-import { ApiError, getDemoDate, setDemoDate } from "@/services/fields";
+import {
+  ApiError,
+  DEMO_DATE_CHANGED,
+  getDemoDate,
+  setDemoDate,
+} from "@/services/fields";
 
 // The replayed season (S5-33). The API answers 422 outside it.
 const MIN_DATE = "2025-09-01";
@@ -90,6 +95,8 @@ export default function DemoClock({ isPresenter }: { isPresenter: boolean }) {
       setDemoDateState(saved);
       setDraft(saved);
       setUpdating(true);
+      // The open field page reloads and follows the job this move queued
+      window.dispatchEvent(new Event(DEMO_DATE_CHANGED));
     } catch (err: unknown) {
       setDraft(demoDate);
       if (err instanceof ApiError && err.status === 403) {

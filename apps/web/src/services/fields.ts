@@ -35,6 +35,10 @@ export async function getDemoDate(): Promise<string> {
   return json<string>(await apiFetch("/settings/demo-date"));
 }
 
+/* Sent on window after the demo date moved. The field pages load their data
+  again, then follow the job the move queued (useFieldResults). */
+export const DEMO_DATE_CHANGED = "demo-date-changed";
+
 /* Moves the demo date (PUT /settings/demo-date) and returns the new one. Only
   a presenter can do it (403 for everyone else). The API queues a new job for
   every field, so send one request per change. */
