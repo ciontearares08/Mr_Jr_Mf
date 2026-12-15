@@ -59,6 +59,19 @@ A pre-commit hook lints the files you stage. To skip it for one commit, run `git
 
 On Windows without WSL you won't have `make`. Run `docker compose up` on the host, then run `make` inside the devcontainers. Run `uv` commands only inside the devcontainers, not on Windows.
 
+## Smoke test
+
+[scripts/smoke.sh](scripts/smoke.sh) checks the core path against a running API: health, log in, list fields, create a field, wait for its job, then read the overview and the timeline. It prints one line per step and stops with a non-zero exit code at the first failure. It needs `curl` and `jq`.
+
+```bash
+SMOKE_EMAIL=test-user@example.com SMOKE_PASSWORD=... scripts/smoke.sh http://localhost:8000
+```
+
+- Use a test user with a confirmed email, never a real account. The script reads the email and password only from these variables.
+- The script creates a new field named "Smoke test" plus the time for that user each time it runs. Delete it afterwards, or set `SMOKE_FIELD_ID` to check an existing field instead.
+- The worker and the sim must run, or the job never finishes. The script waits up to `SMOKE_TIMEOUT` seconds (default 600).
+- The base URL defaults to `http://localhost:8000`. For the cloud, pass the API URL.
+
 # Deploy
 
 The app runs on Google Cloud in `europe-north1` (Finland), chosen in S3-07. The scripts in [deploy/](deploy/) do every step, so anyone with access to the project can repeat it.
