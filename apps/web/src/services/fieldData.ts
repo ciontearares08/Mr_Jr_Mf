@@ -70,3 +70,21 @@ export async function getOverviewPage(fieldId: string): Promise<OverviewPage> {
   ]);
   return { overview, details, pending_job: overview.pending_job ?? null };
 }
+
+export type SatelliteObservation = Schemas["SatelliteObservationRead"];
+
+/* The check of the newest image against the simulation. The API sends null
+  until S6-38 is built; this is the shape from the plan, so the card already
+  shows it. Use the generated type once S6-38 adds it to the API. */
+export type SatelliteCheckStatus = "agrees" | "lower" | "higher" | "no_data";
+export type SatelliteCheck = { status: SatelliteCheckStatus };
+export type SatelliteSeries = Omit<Schemas["SatelliteSeries"], "check"> & {
+  check?: SatelliteCheck | null;
+};
+
+/* The field's clear Sentinel-2 dates up to the demo date, oldest first. The
+  first call for a field can take several seconds, because the API downloads
+  the season first. complete is false while some days are not downloaded. */
+export function getSatellite(fieldId: string): Promise<SatelliteSeries> {
+  return getJson<SatelliteSeries>(`${fieldPath(fieldId)}/satellite`);
+}
