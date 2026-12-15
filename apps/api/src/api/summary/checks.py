@@ -1,0 +1,154 @@
+"""Find the problems in a health summary text.
+
+The checks need no LLM, so the app can run them on every summary and show the
+template instead when problems() is not empty. The benchmark uses the same
+checks to score the models.
+
+unsupported_numbers() is the check against made-up facts: every number in the
+text must come from the facts, a date in the facts, or a day count from today
+to such a date. It cannot catch a wrong word, only a wrong number.
+"""
+
+import datetime as dt
+import re
+from collections.abc import Iterator
+from typing import Any
+
+from api.summary.prompt import MAX_WORDS
+
+JARGON = (
+    "lai",
+    "leaf area index",
+    "paw",
+    "plant available water",
+    "ndvi",
+    "zadoks",
+    "apsim",
+    "ensemble",
+    "median",
+    "simulation",
+    "simulated",
+    "model run",
+)
+
+MIN_SENTENCES = 2
+MAX_SENTENCES = 4
+
+# A number in the text may differ this much from the fact, for rounding
+RELATIVE_TOLERANCE = 0.06
+ABSOLUTE_TOLERANCE = 0.05
+
+NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
+MARKDOWN = re.compile(r"\*\*|__|^\s*(?:[-*•#]|\d+\.)\s", re.MULTILINE)
+EMOJI = re.compile("[\U0001f300-\U0001faff☀-➿]")
+PREAMBLE = re.compile(r"^\s*(here is|here's|sure|certainly|summary:)", re.IGNORECASE)
+DATE_TEXT = re.compile(r"^(\d{1,2}) ([A-Z][a-z]+) (\d{4})$")
+
+
+def words(text: str) -> list[str]:
+    return re.findall(r"[\w'’-]+", text)
+
+
+def sentences(text: str) -> list[str]:
+    # A dot between digits (8.1 t/ha) does not end a sentence
+    parts = re.split(r"(?<!\d)[.!?]+(?=\s|$)|(?<=\d)[.!?]+(?=\s+[A-Z]|$)", text)
+    return [p.strip() for p in parts if p.strip()]
+
+
+def jargon_found(text: str) -> list[str]:
+    lower = text.lower()
+    return [w for w in JARGON if re.search(rf"\b{re.escape(w)}\b", lower)]
+
+
+def numbers_in(text: str) -> list[float]:
+    return [float(n.replace(",", "")) for n in NUMBER.findall(text)]
+
+
+def walk(value: Any, path: str = "") -> Iterator[tuple[str, Any]]:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield from walk(item, f"{path}.{key}")
+    elif isinstance(value, list):
+        for item in value:
+            yield from walk(item, path)
+    else:
+        yield path, value
+
+
+def parse_day(text: str) -> dt.date | None:
+    """Read back a date written by api.summary.prompt.day()."""
+    match = DATE_TEXT.match(text)
+    if not match:
+        return None
+    try:
+        return dt.datetime.strptime(text, "%d %B %Y").replace(tzinfo=dt.UTC).date()
+    except ValueError:
+        return None
+
+
+def allowed_numbers(facts: dict[str, Any]) -> tuple[set[float], set[float]]:
+    """Every number that a faithful summary of these facts can contain.
+
+    Returns the measured values, which may be rounded, and the counts and
+    dates (days, years, day counts), which must match exactly.
+    """
+    allowed: set[float] = set()
+    exact: set[float] = set()
+    dates: list[dt.date] = []
+    for path, value in walk(facts):
+        if isinstance(value, bool) or value is None:
+            continue
+        if isinstance(value, (int, float)):
+            allowed.add(float(value))
+            if "yield" in path:
+                # t/ha written as kg/ha or hkg/ha
+                allowed.update({value * 1000, value * 10})
+        elif isinstance(value, str):
+            if (date := parse_day(value)) is not None:
+                dates.append(date)
+                exact.update({date.day, date.year})
+            else:
+                exact.update(numbers_in(value))
+
+    today = parse_day(facts.get("today") or "")
+    if today is not None:
+        for date in dates:
+            days = abs((date - today).days)
+            exact.update({days, round(days / 7), round(days / 30)})
+    return allowed, exact
+
+
+def is_close(number: float, allowed: set[float]) -> bool:
+    return any(
+        abs(number - a) <= max(RELATIVE_TOLERANCE * abs(a), ABSOLUTE_TOLERANCE)
+        for a in allowed
+    )
+
+
+def unsupported_numbers(text: str, facts: dict[str, Any]) -> list[float]:
+    """The numbers in the text that the facts do not back."""
+    allowed, exact = allowed_numbers(facts)
+    return [n for n in numbers_in(text) if n not in exact and not is_close(n, allowed)]
+
+
+def problems(text: str, facts: dict[str, Any]) -> list[str]:
+    """Every rule of the prompt that the text breaks, in words."""
+    found = []
+    if not text.strip():
+        return ["The text is empty."]
+    if len(words(text)) > MAX_WORDS:
+        found.append(f"More than {MAX_WORDS} words.")
+    count = len(sentences(text))
+    if not MIN_SENTENCES <= count <= MAX_SENTENCES:
+        found.append(f"{count} sentences, not {MIN_SENTENCES} to {MAX_SENTENCES}.")
+    if jargon := jargon_found(text):
+        found.append(f"Technical words: {', '.join(jargon)}.")
+    if MARKDOWN.search(text) or EMOJI.search(text):
+        found.append("Markdown or emoji.")
+    if PREAMBLE.search(text):
+        found.append("An introduction before the summary.")
+    if numbers := unsupported_numbers(text, facts):
+        found.append(
+            f"Numbers not in the data: {', '.join(f'{n:g}' for n in numbers)}."
+        )
+    return found

@@ -22,3 +22,6 @@ gha-creds-*.json
 
 # Claude Code
 .claude/
+
+# Benchmark output
+apps/api/bench-results/
