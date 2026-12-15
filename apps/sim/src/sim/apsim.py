@@ -18,6 +18,8 @@ from sim.soils import DEFAULT_SOIL, set_soil
 
 MODEL_PATH = Path(__file__).resolve().parents[2] / "models" / "wheat.apsimx"
 RUN_TIMEOUT_SECONDS = 300
+# The manager in wheat.apsimx that sows the crop
+SOWING_RULE = "Sow using a variable rule"
 # MessageType of an error in APSIM's _Messages table (1 is a warning)
 APSIM_ERROR = 0
 
@@ -138,7 +140,7 @@ def run_seasons(
     start, end = _sowing_start_and_end(sowing_date, sowing_window)
     template = json.loads(Path(model_path).read_text(encoding="utf-8"))
     if soil_profile is not None and soil_profile != DEFAULT_SOIL:
-        set_soil(_template_simulation(template), soil_profile)
+        set_soil(template_simulation(template), soil_profile)
 
     results: dict[str, SeasonResult | Exception] = {}
     simulations: dict[str, dict] = {}  # APSIM simulation name -> simulation node
@@ -185,7 +187,7 @@ def _simulation_for(
             f"which covers {first_day} to {last_day}."
         )
 
-    simulation = copy.deepcopy(_template_simulation(template))
+    simulation = copy.deepcopy(template_simulation(template))
     _set_inputs(
         simulation,
         weather_path,
@@ -196,7 +198,7 @@ def _simulation_for(
     return simulation
 
 
-def _template_simulation(model: dict) -> dict:
+def template_simulation(model: dict) -> dict:
     """Return the one simulation node of the model file."""
     simulations = [
         child
@@ -214,10 +216,10 @@ def _run_simulations(
     template: dict, simulations: list[dict]
 ) -> dict[str, SeasonResult | ApsimError]:
     """Run the simulations in one APSIM process and return a result per name."""
-    template_simulation = _template_simulation(template)
+    template_node = template_simulation(template)
     model = dict(template)
     model["Children"] = simulations + [
-        child for child in template["Children"] if child is not template_simulation
+        child for child in template["Children"] if child is not template_node
     ]
 
     with tempfile.TemporaryDirectory() as temp_dir:
@@ -374,7 +376,7 @@ def _set_inputs(
         # convert to ISO std
         node["Start"] = f"{clock[0].isoformat()}T00:00:00"
         node["End"] = f"{clock[1].isoformat()}T00:00:00"
-    if node.get("Name") == "Sow using a variable rule":
+    if node.get("Name") == SOWING_RULE:
         # Sow on exactly this day: a one-day window, with the rain and soil water checks off
         new_values = {
             "StartDate": _apsim_day_month(sowing[0]),

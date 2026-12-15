@@ -1,6 +1,7 @@
 """What the sim service runs: the APSIM version, cultivar, soils and stages (S5-39)."""
 
 import json
+import logging
 import subprocess
 from functools import cache
 from pathlib import Path
@@ -8,14 +9,20 @@ from pathlib import Path
 from fastapi import APIRouter
 from pydantic import BaseModel
 
-from sim.apsim import MODEL_PATH, _template_simulation
+from sim.apsim import MODEL_PATH, SOWING_RULE, template_simulation
 from sim.routers.health import apsim_version
 from sim.soils import DEFAULT_SOIL, soil_names
 
 STAGES_PATH = MODEL_PATH.parent / "stages.json"
 SOWING_PARAMETER = "CultivarName"
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/sim")
+
+# The APSIM version does not change while the service runs, so the first
+# answer is kept. A failure is not kept, so a later call tries again.
+_version: str | None = None
 
 
 class Stage(BaseModel):
@@ -45,41 +52,53 @@ def model_cultivar(model_path: Path = MODEL_PATH) -> str:
     model = json.loads(model_path.read_text(encoding="utf-8"))
     values = [
         parameter["Value"]
-        for parameter in _parameters(_template_simulation(model))
+        for rule in _nodes_named(template_simulation(model), SOWING_RULE)
+        for parameter in rule.get("Parameters") or []
         if parameter.get("Key") == SOWING_PARAMETER
     ]
     if len(values) != 1:
         raise ValueError(
-            f"The model must set {SOWING_PARAMETER} exactly once, not {len(values)} times"
+            f"The sowing rule must set {SOWING_PARAMETER} exactly once, "
+            f"not {len(values)} times"
         )
     return values[0]
 
 
 @cache
-def load_stages() -> list[Stage]:
-    """Return the stages of stages.json in season order."""
+def load_stages() -> tuple[Stage, ...]:
+    """Return the stages of stages.json in season order.
+
+    A tuple, so no caller can change the cached list for later calls.
+    """
     rows = json.loads(STAGES_PATH.read_text(encoding="utf-8"))
-    return [Stage.model_validate(row) for row in rows]
+    return tuple(Stage.model_validate(row) for row in rows)
 
 
-def _parameters(node: dict) -> list[dict]:
-    """Every manager parameter of a node and its children."""
-    found = list(node.get("Parameters") or [])
+def _nodes_named(node: dict, name: str) -> list[dict]:
+    """Every node with this name in a node and its children."""
+    found = [node] if node.get("Name") == name else []
     for child in node.get("Children", []):
-        found += _parameters(child)
+        found += _nodes_named(child, name)
     return found
+
+
+def cached_apsim_version() -> str | None:
+    """Return the APSIM version, or None when APSIM is missing or fails."""
+    global _version
+    if _version is None:
+        try:
+            _version = apsim_version()
+        except (OSError, subprocess.SubprocessError) as error:
+            logger.warning("APSIM did not report its version: %s", error)
+    return _version
 
 
 @router.get("/model-info", response_model=ModelInfo)
 def model_info() -> ModelInfo:
-    try:
-        version = apsim_version()
-    except (OSError, subprocess.SubprocessError):
-        version = None
     return ModelInfo(
-        apsim_version=version,
+        apsim_version=cached_apsim_version(),
         cultivar=model_cultivar(),
         soils=soil_names(),
         default_soil=DEFAULT_SOIL,
-        stages=load_stages(),
+        stages=list(load_stages()),
     )

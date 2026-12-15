@@ -11,7 +11,8 @@ router = APIRouter(prefix="/sim")
 def apsim_version() -> str:
     """Return the version that APSIM `Models --version` prints.
 
-    Raises OSError or subprocess.SubprocessError when APSIM is missing or fails.
+    Raises OSError or subprocess.SubprocessError when APSIM is missing, fails
+    or prints no version.
     """
     result = subprocess.run(
         [apsim_models_path(), "--version"],
@@ -20,7 +21,10 @@ def apsim_version() -> str:
         check=True,
         timeout=30,
     )
-    return result.stdout.strip()
+    version = result.stdout.strip()
+    if not version:
+        raise subprocess.SubprocessError("APSIM printed no version")
+    return version
 
 
 @router.get("/health")
