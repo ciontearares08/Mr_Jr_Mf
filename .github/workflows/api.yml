@@ -6,11 +6,17 @@ on:
   pull_request:
     paths:
       - "apps/api/**"
+      # The production image also holds the web app and two sim model files
+      - "apps/web/**"
+      - "apps/sim/models/**"
       - ".github/workflows/api.yml"
   push:
     branches: [main]
     paths:
       - "apps/api/**"
+      # The production image also holds the web app and two sim model files
+      - "apps/web/**"
+      - "apps/sim/models/**"
       - ".github/workflows/api.yml"
 
 # Cancel superseded runs on the same branch/PR to save minutes
@@ -60,13 +66,14 @@ jobs:
         run: uv sync --locked
 
       # NFR-19: fail on known vulnerabilities in the locked packages that the
-      # app runs with (not the dev tools)
+      # app runs with (not the dev tools). The export is fully pinned, so
+      # pip-audit needs no pip to resolve it.
       - name: Audit dependencies
         # bash with pipefail, so a failed export cannot pass as "no findings"
         shell: bash
         run: >-
           uv export --frozen --no-dev --no-hashes --no-emit-project
-          | uvx pip-audit==2.10.1 --strict -r /dev/stdin
+          | uvx pip-audit==2.10.1 --strict --no-deps --disable-pip -r /dev/stdin
 
       - name: Ruff lint
         run: uv run ruff check --output-format=github .

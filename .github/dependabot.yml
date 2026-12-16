@@ -35,12 +35,22 @@ updates:
     schedule:
       interval: monthly
     groups:
+      # A major update can break the build, so it never holds back the rest
       python:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
+      python-major:
+        patterns: ["*"]
+        update-types: ["major"]
   - package-ecosystem: npm
     directory: /apps/web
     schedule:
       interval: monthly
     groups:
+      # A major update can break the build, so it never holds back the rest
       npm:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
+      npm-major:
+        patterns: ["*"]
+        update-types: ["major"]

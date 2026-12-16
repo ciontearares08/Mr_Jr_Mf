@@ -43,13 +43,14 @@ jobs:
         run: uv sync --locked
 
       # NFR-19: fail on known vulnerabilities in the locked packages that the
-      # app runs with (not the dev tools)
+      # app runs with (not the dev tools). The export is fully pinned, so
+      # pip-audit needs no pip to resolve it.
       - name: Audit dependencies
         # bash with pipefail, so a failed export cannot pass as "no findings"
         shell: bash
         run: >-
           uv export --frozen --no-dev --no-hashes --no-emit-project
-          | uvx pip-audit==2.10.1 --strict -r /dev/stdin
+          | uvx pip-audit==2.10.1 --strict --no-deps --disable-pip -r /dev/stdin
 
       - name: Ruff lint
         run: uv run ruff check --output-format=github .
@@ -78,7 +79,16 @@ jobs:
           cache-from: type=gha,scope=sim
           cache-to: type=gha,scope=sim,mode=max
 
-      # NFR-19. The prod stage is the dev stage (apps/sim/Dockerfile), so this
+      - name: Tests
+        run: >-
+          docker run --rm
+          -v "${{ github.workspace }}:/workspace"
+          -w /workspace/apps/sim
+          sim-ci
+          sh -c "uv sync --locked && uv run pytest"
+
+      # NFR-19, after the tests, so a new CVE does not hide a test result.
+      # The prod stage is the dev stage (apps/sim/Dockerfile), so this
       # is the image that runs on Cloud Run
       - name: Scan image
         # v0.36.0, pinned by commit: older tags were hijacked in March 2026
@@ -93,11 +103,3 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
           trivyignores: .trivyignore
-
-      - name: Tests
-        run: >-
-          docker run --rm
-          -v "${{ github.workspace }}:/workspace"
-          -w /workspace/apps/sim
-          sim-ci
-          sh -c "uv sync --locked && uv run pytest"
