@@ -19,3 +19,6 @@ node_modules/
 
 # The Google sign-in in the deploy workflow writes this file into the checkout
 gha-creds-*.json
+
+# Claude Code
+.claude/

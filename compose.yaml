@@ -29,6 +29,8 @@ services:
       DATABASE_URL: postgresql+psycopg://postgres:postgres@db:5432/agriculture
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set}
       REFRESH_COOKIE_SECURE: ${REFRESH_COOKIE_SECURE:-true}
+      # The admin (the presenter) can view every field. Off for a real deployment.
+      DEMO_MODE: ${DEMO_MODE:-true}
 
     ports:
       - "8000:8000"

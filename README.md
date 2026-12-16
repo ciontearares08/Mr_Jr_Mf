@@ -135,6 +135,8 @@ The checks also scan for known vulnerabilities (NFR-19): `pip-audit` for the API
 
 Run `bash deploy/gcp/seed.sh` the day before a demo, never during it. The first time, it asks for the two demo passwords (at least 12 characters) and stores them in Secret Manager. It creates the presenter, the farmer and two fields, and queues their jobs. Wait until both jobs are `done`. The first job in each DMI cell downloads years of weather, so this takes several minutes.
 
+The presenter is also the admin. The Admin link in the navbar opens `/admin`, which shows the counts, the worker, the newest jobs, the failed runs and the demo date. In demo mode (`DEMO_MODE=true`, the default) the admin page lists every field, and the admin can open any field as a viewer. For a real deployment, run `DEMO_MODE=false bash deploy/gcp/deploy.sh`. The admin then sees only counts and errors, and only their own fields.
+
 ## Google sign-in
 
 "Sign in with Google" is off on the cloud until you turn it on once. It needs the API and web code of PRs #79 and #80.

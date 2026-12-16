@@ -10,6 +10,8 @@
 # EMAIL=off bash deploy/gcp/deploy.sh deploys without them.
 # The Sentinel-2 downloads are on when copernicus.sh has stored its secrets.
 # SENTINEL2=off bash deploy/gcp/deploy.sh deploys without them.
+# Demo mode is on: the admin can view every field. For a real deployment,
+# DEMO_MODE=false bash deploy/gcp/deploy.sh turns it off.
 #
 # The images are built by Cloud Build, so nothing is built or pushed from your
 # machine. Each deploy tags the images with the current git commit.
@@ -115,6 +117,8 @@ echo "4. The site: the web app, and the API under /api"
 # REFRESH_COOKIE_PATH: the browser calls the auth routes at /api/auth.
 site_secrets="DATABASE_URL=${SECRET_DATABASE_URL_APP}:latest,JWT_SECRET_KEY=${SECRET_JWT}:latest"
 site_env="CORS_ORIGINS=,REFRESH_COOKIE_PATH=/api/auth,DB_POOL_SIZE=4,DB_MAX_OVERFLOW=2"
+# Demo mode: the admin (the presenter) can view every field (api.settings)
+site_env="${site_env},DEMO_MODE=${DEMO_MODE:-true}"
 # The site's own address, for the links that bring the browser back to it. It
 # only exists after the first deploy.
 SITE_URL="$(gcloud run services describe "${API_SERVICE}" --region="${REGION}" \

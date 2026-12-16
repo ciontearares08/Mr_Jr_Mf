@@ -21,6 +21,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin Overview
+         * @description The counts of the whole app, and when the worker last worked.
+         */
+        get: operations["admin_overview_admin_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin Jobs
+         * @description The newest jobs of every field.
+         */
+        get: operations["admin_jobs_admin_jobs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/errors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin Errors
+         * @description The newest failed runs, with their errors.
+         */
+        get: operations["admin_errors_admin_errors_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/fields": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin Fields
+         * @description Every field, newest first. Only in demo mode.
+         */
+        get: operations["admin_fields_admin_fields_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/fields/join": {
         parameters: {
             query?: never;
@@ -706,6 +786,115 @@ export interface components {
             /** Sole Owned Fields */
             sole_owned_fields: components["schemas"]["SoleOwnedField"][];
         };
+        /**
+         * AdminError
+         * @description One failed run, newest first.
+         */
+        AdminError: {
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /** Field Id */
+            field_id: number;
+            /**
+             * Field Name
+             * @description None when demo mode is off
+             */
+            field_name: string | null;
+            /** Season */
+            season: string;
+            /** Error */
+            error: string;
+            /** Attempts */
+            attempts: number;
+            /** Finished At */
+            finished_at: string | null;
+        };
+        /**
+         * AdminField
+         * @description One field of any user. Only in demo mode.
+         */
+        AdminField: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /** Area Ha */
+            area_ha: number;
+            /**
+             * Owners
+             * @description The emails of the owners
+             */
+            owners: string[];
+            /** Members */
+            members: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            last_job_status: components["schemas"]["JobStatus"] | null;
+        };
+        /**
+         * AdminJob
+         * @description One simulation job of any field.
+         */
+        AdminJob: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Field Id */
+            field_id: number;
+            /**
+             * Field Name
+             * @description None when demo mode is off
+             */
+            field_name: string | null;
+            status: components["schemas"]["JobStatus"];
+            /** Demo Date */
+            demo_date: string | null;
+            /** N Runs */
+            n_runs: number;
+            /** N Failed */
+            n_failed: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Finished At */
+            finished_at: string | null;
+            /**
+             * Error
+             * @description The first run error, if a run failed
+             */
+            error: string | null;
+        };
+        /** AdminOverview */
+        AdminOverview: {
+            /**
+             * Demo Mode
+             * @description True: the admin can open every field, and the field list is shown
+             */
+            demo_mode: boolean;
+            /**
+             * Demo Date
+             * Format: date
+             */
+            demo_date: string;
+            /** Users */
+            users: number;
+            /** Verified Users */
+            verified_users: number;
+            /** Fields */
+            fields: number;
+            jobs: components["schemas"]["JobCounts"];
+            worker: components["schemas"]["WorkerActivity"];
+        };
         /** Alert */
         Alert: {
             /** Id */
@@ -1173,6 +1362,17 @@ export interface components {
             /** Text */
             text: string;
             source: components["schemas"]["SummarySource"];
+        };
+        /** JobCounts */
+        JobCounts: {
+            /** Queued */
+            queued: number;
+            /** Running */
+            running: number;
+            /** Done */
+            done: number;
+            /** Failed */
+            failed: number;
         };
         /**
          * JobRead
@@ -1892,6 +2092,32 @@ export interface components {
          * @enum {string}
          */
         WeatherCondition: "clear" | "partly_cloudy" | "cloudy" | "rain" | "showers" | "thunder" | "fog" | "snow";
+        /**
+         * WorkerActivity
+         * @description When the worker last did something. The API cannot see the worker, so
+         *     the times of the runs show whether it works.
+         */
+        WorkerActivity: {
+            /**
+             * Last Started At
+             * @description When the worker last started a run
+             */
+            last_started_at: string | null;
+            /**
+             * Last Finished At
+             * @description When a run last finished or failed
+             */
+            last_finished_at: string | null;
+            /**
+             * Oldest Queued At
+             * @description When the oldest waiting run was queued. Old means the worker is stuck or stopped
+             */
+            oldest_queued_at: string | null;
+            /** Queued Runs */
+            queued_runs: number;
+            /** Running Runs */
+            running_runs: number;
+        };
     };
     responses: never;
     parameters: never;
@@ -1920,6 +2146,143 @@ export interface operations {
                         [key: string]: string;
                     };
                 };
+            };
+        };
+    };
+    admin_overview_admin_overview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminOverview"];
+                };
+            };
+            /** @description The user is not the admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    admin_jobs_admin_jobs_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminJob"][];
+                };
+            };
+            /** @description The user is not the admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_errors_admin_errors_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminError"][];
+                };
+            };
+            /** @description The user is not the admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_fields_admin_fields_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminField"][];
+                };
+            };
+            /** @description The user is not the admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Demo mode is off */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
