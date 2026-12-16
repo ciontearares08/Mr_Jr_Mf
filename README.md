@@ -129,6 +129,8 @@ Every later push to main that changes `apps/`, `deploy/` or the workflow then de
 
 The automatic deploy skips step 6 of `deploy.sh`, because the deployer may not change secret access. `llm.sh`, `seed.sh` and the scripts that store secrets stay manual. To stop the automatic deploys, run `gcloud iam workload-identity-pools delete github --location=global`.
 
+The checks also scan for known vulnerabilities (NFR-19): `pip-audit` for the API and sim packages, `npm audit` for the web app, and Trivy for the API and sim images. They fail on high or critical findings that have a fix, so a new finding also stops the deploy. Update the package if you can. If a finding must wait, accept it with a reason and the date: put an image finding in `.trivyignore`, and a Python finding as `--ignore-vuln ID` on the pip-audit line in `api.yml` or `sim.yml`.
+
 ## Demo data
 
 Run `bash deploy/gcp/seed.sh` the day before a demo, never during it. The first time, it asks for the two demo passwords (at least 12 characters) and stores them in Secret Manager. It creates the presenter, the farmer and two fields, and queues their jobs. Wait until both jobs are `done`. The first job in each DMI cell downloads years of weather, so this takes several minutes.

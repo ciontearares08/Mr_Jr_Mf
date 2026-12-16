@@ -2,7 +2,7 @@ FROM mcr.microsoft.com/devcontainers/python:3.13-trixie@sha256:5bbf05ac5b550e812
 
 # uv pinned, so a new uv release cannot change a build. Raise it by hand in
 # both Dockerfiles (apps/api and apps/sim) together.
-RUN pip install --no-cache-dir uv==0.12.22
+RUN pip install --no-cache-dir uv==0.13.16
 
 WORKDIR /workspace/apps/api
 
@@ -24,9 +24,16 @@ RUN npm run build
 #   the demo seed   python -m api.db.demo_seed
 # Build from the repo root: docker build -f apps/api/Dockerfile --target prod .
 FROM python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS prod
+# The security fixes that Debian released after the base image was built
+# (NFR-19: Trivy fails on known vulnerabilities that have a fix)
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
+    && rm -rf /var/lib/apt/lists/*
 # uv pinned, so a new uv release cannot change a build. Raise it by hand in
-# both Dockerfiles (apps/api and apps/sim) together.
-RUN pip install --no-cache-dir uv==0.12.22
+# both Dockerfiles (apps/api and apps/sim) together. Copied from uv's own
+# image, so the production image has no pip and no pip packages to patch.
+COPY --from=ghcr.io/astral-sh/uv:0.13.16@sha256:492bbd8e3e2c99944a4c1d7b27710e89394d969552b744997797029223094c09 /uv /usr/local/bin/uv
+RUN python -m pip uninstall -y pip
 
 # The code keeps the repo layout: main.py finds the repo's .env four folders
 # up, and the API reads stages.json and dk_soils_7layer.json in apps/sim/models.
@@ -34,6 +41,7 @@ WORKDIR /workspace/apps/api
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     UV_PYTHON_DOWNLOADS=never \
+    UV_NO_CACHE=1 \
     PYTHONUNBUFFERED=1
 
 # Dependencies first, so a code change does not install them again

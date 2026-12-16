@@ -1,0 +1,26 @@
+# Image findings that the team accepted (NFR-19). One ID per line, with the
+# reason and the date above it. Trivy reads it in api.yml and sim.yml.
+
+# 2026-12-16. .NET libraries that APSIM 2026.9.8110 ships in
+# /usr/local/lib/apsim/*/bin. We cannot update them: only a new APSIM build
+# can. APSIM reads only the .apsimx files that the sim service writes, and it
+# does not handle XML signatures or PKCS messages. Raise APSIM_VERSION in
+# apps/sim/Dockerfile when APSIM ships fixed versions, then remove these.
+# System.Security.Cryptography.Pkcs 8.0.1
+CVE-2026-84008
+# System.Security.Cryptography.Xml 8.0.2
+CVE-2026-26171
+CVE-2026-32203
+CVE-2026-33116
+CVE-2026-47302
+CVE-2026-47304
+CVE-2026-50525
+CVE-2026-50527
+CVE-2026-50648
+CVE-2026-96222
+CVE-2026-96958
+CVE-2026-96959
+CVE-2026-96960
+# System.Text.Json 10.0.2
+CVE-2026-128145
+CVE-2026-136570

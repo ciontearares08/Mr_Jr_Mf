@@ -42,6 +42,16 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked
 
+      # NFR-19: fail on known vulnerabilities in the locked packages that the
+      # app runs with (not the dev tools). The export is fully pinned, so
+      # pip-audit needs no pip to resolve it.
+      - name: Audit dependencies
+        # bash with pipefail, so a failed export cannot pass as "no findings"
+        shell: bash
+        run: >-
+          uv export --frozen --no-dev --no-hashes --no-emit-project
+          | uvx pip-audit==2.10.1 --strict --no-deps --disable-pip -r /dev/stdin
+
       - name: Ruff lint
         run: uv run ruff check --output-format=github .
 
@@ -76,3 +86,30 @@ jobs:
           -w /workspace/apps/sim
           sim-ci
           sh -c "uv sync --locked && uv run pytest"
+
+      # NFR-19 scans the image that runs on Cloud Run: the prod stage, which
+      # removes the devcontainer tools. The dev layers come from the cache.
+      - name: Build sim production image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: apps/sim/Dockerfile
+          target: prod
+          tags: sim-prod-ci
+          load: true
+          cache-from: type=gha,scope=sim
+
+      # After the tests, so a new CVE does not hide a test result
+      - name: Scan image
+        # v0.36.0, pinned by commit: older tags were hijacked in March 2026
+        # (GHSA-69fq-xp46-6x23), this release is immutable
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          image-ref: sim-prod-ci
+          version: v0.70.0
+          severity: HIGH,CRITICAL
+          # Only findings that a newer package can fix. The rest waits for
+          # the base image, which Dependabot updates.
+          ignore-unfixed: true
+          exit-code: "1"
+          trivyignores: .trivyignore
