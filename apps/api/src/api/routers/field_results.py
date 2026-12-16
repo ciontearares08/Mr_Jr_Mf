@@ -71,6 +71,7 @@ from api.schemas.timeline import (
     TimelineStage,
 )
 from api.settings import get_demo_date
+from api.summary.store import health_summary
 
 router = APIRouter(prefix="/fields", tags=["fields"])
 
@@ -213,7 +214,7 @@ def field_overview(field_id: int, user: CurrentUser, db: DbSession) -> Overview:
     harvest = [s[-1].grain_yield for s in series if s and s[-1].grain_yield is not None]
     predicted_yield = float_range(harvest) if harvest else None
 
-    return Overview(
+    overview = Overview(
         as_of=demo_date,
         job_id=job.job_id,
         field=FieldInfo(
@@ -250,6 +251,9 @@ def field_overview(field_id: int, user: CurrentUser, db: DbSession) -> Overview:
         satellite=None,
         pending_job=pending,
     )
+    # Made from the finished overview, so the summary sees all of its facts
+    overview.summary = health_summary(db, overview, updated_at, stale)
+    return overview
 
 
 def lai_rating(job: FinishedJob) -> Rating | None:

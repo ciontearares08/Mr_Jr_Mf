@@ -5,6 +5,7 @@ from api.db.models.field_allowed_email import FieldAllowedEmail
 from api.db.models.field_event import EventType, FieldEvent
 from api.db.models.field_join_code import FieldJoinCode
 from api.db.models.field_member import FieldMember, FieldRole
+from api.db.models.health_summary import HealthSummaryRequest, SummaryStatus
 from api.db.models.oauth_account import OAuthAccount
 from api.db.models.satellite_observation import SatelliteObservation
 from api.db.models.simulation import RunStatus, SimulationDaily, SimulationRun
@@ -21,11 +22,13 @@ __all__ = [
     "FieldJoinCode",
     "FieldMember",
     "FieldRole",
+    "HealthSummaryRequest",
     "OAuthAccount",
     "RunStatus",
     "SatelliteObservation",
     "SimulationDaily",
     "SimulationRun",
+    "SummaryStatus",
     "User",
     "WeatherDaily",
 ]

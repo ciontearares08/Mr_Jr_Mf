@@ -19,7 +19,7 @@ cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 # It reads each FROM line, skips flags such as --platform=..., and leaves alone
 # an image that has a digest or is an earlier stage ("FROM dev AS prod"). An
 # image with a build argument in it cannot be pinned here, so it gets a warning.
-python3 - apps/api/Dockerfile apps/sim/Dockerfile apps/web/Dockerfile <<'EOF'
+python3 - apps/api/Dockerfile apps/sim/Dockerfile apps/web/Dockerfile deploy/llm/Dockerfile <<'EOF'
 import json
 import re
 import subprocess

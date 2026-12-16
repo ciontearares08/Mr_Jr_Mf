@@ -1548,7 +1548,7 @@ export interface components {
             /** @description None when no weather is stored for as_of */
             weather: components["schemas"]["Weather"] | null;
             alerts: components["schemas"]["Alerts"];
-            /** @description None until the health summary exists (S9-05) */
+            /** @description The template text, or the LLM text once the worker wrote it (S6-13) */
             summary: components["schemas"]["HealthSummary"] | null;
             /** @description None until S6-37 */
             satellite: components["schemas"]["Satellite"] | null;

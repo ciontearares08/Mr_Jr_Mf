@@ -31,6 +31,7 @@ SQL_CONNECTION="${PROJECT_ID}:${REGION}:${SQL_INSTANCE}"
 #            Copernicus secrets once copernicus.sh has made them
 #   worker   Cloud SQL, the database-url-app secret, calling the private sim
 #   sim      none
+#   llm      reading the model bucket (made by llm.sh, not setup.sh)
 #   migrate  Cloud SQL, the database-url (postgres) and app-db-password secrets
 #            (runs the migrations and makes the app's database user)
 API_SA="agri-api@${PROJECT_ID}.iam.gserviceaccount.com"
@@ -39,6 +40,7 @@ SIM_SA="agri-sim@${PROJECT_ID}.iam.gserviceaccount.com"
 MIGRATE_SA="agri-migrate@${PROJECT_ID}.iam.gserviceaccount.com"
 # Runs deploy.sh from GitHub Actions (made by ci.sh, not setup.sh)
 DEPLOY_SA="agri-deploy@${PROJECT_ID}.iam.gserviceaccount.com"
+LLM_SA="agri-llm@${PROJECT_ID}.iam.gserviceaccount.com"
 
 # Secret Manager names
 # database-url connects as postgres (migrations only), database-url-app as
@@ -74,3 +76,16 @@ DB_USER_JOB="agri-db-user"
 SECRET_DEMO_PRESENTER="demo-presenter-password"
 SECRET_DEMO_FARMER="demo-farmer-password"
 SEED_JOB="agri-seed"
+
+# The LLM health summary (S6-13). llm.sh makes the bucket, uploads a GGUF file
+# from LLM_MODELS_DIR and deploys the service. deploy.sh passes the service's
+# model to the site and the worker. See apps/api/scripts/summary_bench/RESULTS.md.
+LLM_SERVICE="agri-llm"
+LLM_BUCKET="${PROJECT_ID}-llm-models"
+LLM_MODELS_DIR="${LLM_MODELS_DIR:-${HOME}/models}"
+# The model names that llm.sh knows, and their files
+declare -A LLM_FILES=(
+    [qwen]="Qwen3.5-2B-Q8_0.gguf"
+    [lfm]="LFM3-1.7B-Q8_0.gguf"
+    [gemma]="gemma-4-E2B_q4_0-it.gguf"
+)

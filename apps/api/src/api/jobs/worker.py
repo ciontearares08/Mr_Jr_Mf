@@ -764,14 +764,21 @@ def main() -> None:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
+    from api.summary import llm
+    from api.summary.worker import work_summary_safely
+
     logger.info("Worker started, sim service at %s", SIM_URL)
+    if llm.enabled() and llm.LLM_URL:
+        logger.info("Health summaries by %s at %s", llm.LLM_MODEL, llm.LLM_URL)
     last_retention = 0.0
     while True:
         now = time.monotonic()
         if now - last_retention >= RETENTION_INTERVAL_SECONDS:
             run_retention_safely(session_local)
             last_retention = now
-        if work_safely(session_local) is None:
+        # A summary takes seconds and a job minutes, so a summary goes first
+        summary = work_summary_safely(session_local)
+        if work_safely(session_local) is None and summary is None:
             time.sleep(POLL_SECONDS)
 
 
