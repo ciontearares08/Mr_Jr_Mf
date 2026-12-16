@@ -1,4 +1,6 @@
-# Monthly pull requests for new base images and GitHub Actions (S4-36 follow-up 13).
+# Monthly pull requests for new base images, GitHub Actions and the Python and
+# npm packages (S4-36 follow-up 13, NFR-19). The groups only bundle the monthly
+# version updates: a security update still opens its own pull request at once.
 # The Dockerfiles pin each base image by digest, so an image only changes when
 # one of these pull requests is merged.
 version: 2
@@ -25,4 +27,20 @@ updates:
       interval: monthly
     groups:
       actions:
+        patterns: ["*"]
+  - package-ecosystem: uv
+    directories:
+      - /apps/api
+      - /apps/sim
+    schedule:
+      interval: monthly
+    groups:
+      python:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /apps/web
+    schedule:
+      interval: monthly
+    groups:
+      npm:
         patterns: ["*"]

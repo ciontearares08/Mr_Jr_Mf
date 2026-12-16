@@ -1,0 +1,2 @@
+# Image findings that the team accepted (NFR-19). One ID per line, with the
+# reason and the date above it. Trivy reads it in api.yml and sim.yml.
