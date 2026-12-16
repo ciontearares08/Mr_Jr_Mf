@@ -5,6 +5,7 @@ ARG APSIM_VERSION="8110"
 
 # 1. Add Microsoft's Bookworm repository (required to fetch .NET 6)
 # 2. Download and install APSIM (apt-get will now successfully find .NET 6 and gtk-sharp3)
+# 3. Install the Debian security fixes (NFR-19: Trivy fails on fixed vulnerabilities)
 RUN apt-get update && export DEBIAN_FRONTEND=noninteractive \
     && apt-get install -y wget ca-certificates apt-transport-https gnupg \
     && wget -qO- https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor > /usr/share/keyrings/microsoft-prod.gpg \
@@ -12,6 +13,7 @@ RUN apt-get update && export DEBIAN_FRONTEND=noninteractive \
     && apt-get update \
     && wget -O apsim.deb "https://builds.apsim.info/api/nextgen/download/${APSIM_VERSION}/Linux" \
     && apt-get install -y ./apsim.deb \
+    && apt-get upgrade -y \
     && rm apsim.deb \
     && ln -s /usr/local/lib/apsim/*/bin /opt/apsim \
     && test -x /opt/apsim/Models \
@@ -22,7 +24,7 @@ ENV APSIM_BIN_PATH=/opt/apsim
 
 # uv pinned, so a new uv release cannot change a build. Raise it by hand in
 # both Dockerfiles (apps/api and apps/sim) together.
-RUN pip install --no-cache-dir uv==0.12.22
+RUN pip install --no-cache-dir uv==0.13.16
 
 WORKDIR /workspace/apps/sim
 
