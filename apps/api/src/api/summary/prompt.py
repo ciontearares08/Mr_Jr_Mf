@@ -1,41 +1,50 @@
 """The input and the instructions for an LLM health summary.
 
+user_message() gives the LLM the fact sentences of api.summary.facts, and
+SYSTEM_PROMPT tells it to join them into a short text.
+
 summary_facts() keeps only what a farmer needs from the overview, in farmer
 words: no geometry, no image links, no Zadoks codes and no raw model values.
-The numbers are rounded, so the LLM has fewer digits to copy wrong.
+The checks in api.summary.checks use it to find numbers and dates that the
+text must not invent.
 """
 
 import datetime as dt
-import json
 from typing import Any
 
 from api.results import stage_defs
 from api.schemas.common import FloatRange
 from api.schemas.overview import ConsistencyStatus, Metric, Overview
+from api.summary.facts import key_points
 
 MAX_WORDS = 70
 
 # How many of the next stages the LLM sees
 NEXT_STAGES = 2
 
+# The prompt asks for fewer words than the checks allow, to leave a margin
+PROMPT_WORDS = 65
+
 SYSTEM_PROMPT = f"""\
-You write the health summary at the top of a wheat field's overview page. \
-The reader is a farmer who wants the main point in a few seconds.
+You turn a list of facts about a wheat field into a short summary for the \
+farmer.
 
 Rules:
-- Write 2 to 4 short sentences, {MAX_WORDS} words at most, in plain English.
-- Start with the most important point. If there are alerts, the most severe \
-alert and its action come first.
-- Say the current growth stage and when the next stage is expected.
-- Use only the facts in the data. Do not add numbers, dates, causes or advice \
-that the data does not contain.
-- Do not use technical words such as LAI, leaf area index, PAW, NDVI, Zadoks, \
-APSIM, ensemble, simulation or median.
-- If a part of the data is out of date, say so.
-- If there are no alerts, say that nothing needs action now.
-- Write plain text only: no headings, lists, bold or emoji, and no \
-introduction such as "Here is the summary".
-"""
+- Write 3 or 4 sentences, at most {PROMPT_WORDS} words. Join short facts into one sentence.
+- End every sentence with a full stop. Do not use semicolons. Keep each \
+sentence under 25 words.
+- The first sentence gives the first fact, with its action. Keep the order \
+of the facts.
+- Keep every date, number, stage and action exactly as given. Keep every \
+"because", "so" and "when" as given, and do not add new ones.
+- Give every fact. If the text gets too long, shorten the wording, not the \
+facts.
+- Use only the given facts. Do not add numbers, dates, advice or reasons \
+that are not in the facts.
+- Keep "decide whether", "expected" and "probably". Do not make advice or a \
+forecast stronger than the facts.
+- Write plain text. Do not copy labels and do not use lists or bold."""
+
 
 CONSISTENCY_TEXT = {
     ConsistencyStatus.on_track: "the crop looks as expected",
@@ -163,11 +172,13 @@ def summary_facts(overview: Overview) -> dict[str, Any]:
             ),
         },
         "out_of_date": [
-            name for name, source in sources.items() if source and source.stale
+            {"data": name, "last_updated": day(source.updated_at.date())}
+            for name, source in sources.items()
+            if source and source.stale
         ],
     }
 
 
 def user_message(overview: Overview) -> str:
-    facts = json.dumps(summary_facts(overview), indent=1, ensure_ascii=False)
-    return f"The field data:\n{facts}\n\nWrite the health summary."
+    lines = "\n".join(f"- {point}" for point in key_points(overview))
+    return f"Facts:\n{lines}\nSummary:"

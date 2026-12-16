@@ -31,10 +31,18 @@ OPENAI_COMPATIBLE = {
     # Any other OpenAI-compatible server, for example vLLM or LM Studio
     "custom": (os.environ.get("CUSTOM_LLM_URL", ""), "CUSTOM_LLM_API_KEY"),
 }
-PROVIDERS = ("template", "anthropic", *OPENAI_COMPATIBLE)
+PROVIDERS = ("template", "facts-template", "anthropic", *OPENAI_COMPATIBLE)
 
 TIMEOUT_S = 120
 MAX_TOKENS = 1024
+
+
+# The user message, or the whole chat (for example a made-up example turn first)
+User = str | list[dict[str, str]]
+
+
+def chat(user: User) -> list[dict[str, str]]:
+    return user if isinstance(user, list) else [{"role": "user", "content": user}]
 
 
 @dataclass
@@ -56,25 +64,30 @@ def split_name(name: str) -> tuple[str, str]:
     provider, _, model = name.partition(":")
     if provider not in PROVIDERS:
         raise SystemExit(f"Unknown provider {provider!r}. Use one of {PROVIDERS}.")
-    if provider != "template" and not model:
+    if provider not in ("template", "facts-template") and not model:
         raise SystemExit(f"{name!r} has no model. Write it as {provider}:<model>.")
     return provider, model
 
 
 def ask(
-    name: str, system: str, user: str, overview: Overview, settings: Settings
+    name: str, system: str, user: User, overview: Overview, settings: Settings
 ) -> Reply:
     provider, model = split_name(name)
     start = time.perf_counter()
     if provider == "template":
         return Reply(field_summary(overview), time.perf_counter() - start)
+    if provider == "facts-template":
+        # The facts of the facts2 variant joined with no LLM: what the LLM must beat
+        from variants import key_points2
+
+        return Reply(" ".join(key_points2(overview)), time.perf_counter() - start)
     if provider == "anthropic":
         return ask_anthropic(model, system, user, settings, start)
     return ask_openai_compatible(provider, model, system, user, settings, start)
 
 
 def ask_anthropic(
-    model: str, system: str, user: str, settings: Settings, start: float
+    model: str, system: str, user: User, settings: Settings, start: float
 ) -> Reply:
     # Imported here, so the other providers work without the bench group
     import anthropic
@@ -86,7 +99,7 @@ def ask_anthropic(
         model=model,
         max_tokens=MAX_TOKENS,
         system=system,
-        messages=[{"role": "user", "content": user}],
+        messages=chat(user),
         **extra,
     )
     if response.stop_reason == "refusal":
@@ -104,7 +117,7 @@ def ask_openai_compatible(
     provider: str,
     model: str,
     system: str,
-    user: str,
+    user: User,
     settings: Settings,
     start: float,
 ) -> Reply:
@@ -122,7 +135,7 @@ def ask_openai_compatible(
         "model": model,
         "messages": [
             {"role": "system", "content": system},
-            {"role": "user", "content": user},
+            *chat(user),
         ],
     }
     if settings.temperature is not None:

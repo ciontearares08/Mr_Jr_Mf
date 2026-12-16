@@ -9,6 +9,7 @@ text must come from the facts, a date in the facts, or a day count from today
 to such a date. It cannot catch a wrong word, only a wrong number.
 """
 
+import calendar
 import datetime as dt
 import re
 from collections.abc import Iterator
@@ -32,6 +33,8 @@ JARGON = (
 )
 
 MIN_SENTENCES = 2
+# A farmer reads the summary on a phone. Longer sentences are hard to read.
+MAX_SENTENCE_WORDS = 25
 MAX_SENTENCES = 4
 
 # A number in the text may differ this much from the fact, for rounding
@@ -41,8 +44,53 @@ ABSOLUTE_TOLERANCE = 0.05
 NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
 MARKDOWN = re.compile(r"\*\*|__|^\s*(?:[-*•#]|\d+\.)\s", re.MULTILINE)
 EMOJI = re.compile("[\U0001f300-\U0001faff☀-➿]")
+# Labels copied from a structured input, e.g. "Action:" or "Alert 1"
+LABELS = re.compile(
+    r"\bAlert \d|\b(Action|Next stage|Facts?|Out of date|Summary):", re.IGNORECASE
+)
+# The alerts only ask the farmer to consider irrigation, never order it
+ORDER = re.compile(
+    r"irrigation is (needed|required|necessary)|\bmust irrigate|"
+    r"(^|[.!:]\s*)irrigate\b|\birrigate (now|today|the field)\b",
+    re.IGNORECASE,
+)
 PREAMBLE = re.compile(r"^\s*(here is|here's|sure|certainly|summary:)", re.IGNORECASE)
 DATE_TEXT = re.compile(r"^(\d{1,2}) ([A-Z][a-z]+) (\d{4})$")
+
+MONTHS = {
+    name.lower(): number
+    for number, names in enumerate(
+        [
+            ("January", "Jan"),
+            ("February", "Feb"),
+            ("March", "Mar"),
+            ("April", "Apr"),
+            ("May",),
+            ("June", "Jun"),
+            ("July", "Jul"),
+            ("August", "Aug"),
+            ("September", "Sept", "Sep"),
+            ("October", "Oct"),
+            ("November", "Nov"),
+            ("December", "Dec"),
+        ],
+        start=1,
+    )
+    for name in names
+}
+_MONTH = "(" + "|".join(sorted(MONTHS, key=len, reverse=True)) + r")\b"
+_DAY = r"(\d{1,2})(?:st|nd|rd|th)?"
+_JOIN = r"\s*(?:to|and|until|-|–|—)\s*"
+# 3 to 6 June, 3 June, June 3 to 6, June 3
+DAY_MONTH = re.compile(rf"\b{_DAY}(?:{_JOIN}{_DAY})?(?: of)? {_MONTH}", re.IGNORECASE)
+MONTH_DAY = re.compile(rf"\b{_MONTH} {_DAY}(?:{_JOIN}{_DAY})?\b", re.IGNORECASE)
+
+
+def tidy(text: str) -> str:
+    """Fix the shape of an LLM text before the checks: one line, and a
+    semicolon becomes the end of a sentence."""
+    text = " ".join(text.split())
+    return re.sub(r"\s*;\s*(\w)", lambda m: ". " + m.group(1).upper(), text)
 
 
 def words(text: str) -> list[str]:
@@ -84,6 +132,38 @@ def parse_day(text: str) -> dt.date | None:
         return dt.datetime.strptime(text, "%d %B %Y").replace(tzinfo=dt.UTC).date()
     except ValueError:
         return None
+
+
+def date_mentions(text: str) -> set[tuple[int, int]]:
+    """Every (day, month) that the text names, with both ends of a range."""
+    found = set()
+    for first, second, month in DAY_MONTH.findall(text):
+        for day in (first, second):
+            if day:
+                found.add((int(day), MONTHS[month.lower()]))
+    for month, first, second in MONTH_DAY.findall(text):
+        for day in (first, second):
+            if day:
+                found.add((int(day), MONTHS[month.lower()]))
+    return found
+
+
+def allowed_dates(facts: dict[str, Any]) -> set[tuple[int, int]]:
+    allowed = set()
+    for _, value in walk(facts):
+        if not isinstance(value, str):
+            continue
+        if (date := parse_day(value)) is not None:
+            allowed.add((date.day, date.month))
+        else:
+            allowed |= date_mentions(value)
+    return allowed
+
+
+def wrong_dates(text: str, facts: dict[str, Any]) -> list[str]:
+    """The dates in the text that are not dates in the facts."""
+    bad = date_mentions(text) - allowed_dates(facts)
+    return sorted(f"{day} {calendar.month_name[month]}" for day, month in bad)
 
 
 def allowed_numbers(facts: dict[str, Any]) -> tuple[set[float], set[float]]:
@@ -141,12 +221,20 @@ def problems(text: str, facts: dict[str, Any]) -> list[str]:
     count = len(sentences(text))
     if not MIN_SENTENCES <= count <= MAX_SENTENCES:
         found.append(f"{count} sentences, not {MIN_SENTENCES} to {MAX_SENTENCES}.")
+    if any(len(words(s)) > MAX_SENTENCE_WORDS for s in sentences(text)):
+        found.append(f"A sentence over {MAX_SENTENCE_WORDS} words.")
     if jargon := jargon_found(text):
         found.append(f"Technical words: {', '.join(jargon)}.")
     if MARKDOWN.search(text) or EMOJI.search(text):
         found.append("Markdown or emoji.")
     if PREAMBLE.search(text):
         found.append("An introduction before the summary.")
+    if LABELS.search(text):
+        found.append("Labels copied from the input.")
+    if ORDER.search(text):
+        found.append("Advice stronger than the alert.")
+    if dates := wrong_dates(text, facts):
+        found.append(f"Dates not in the data: {', '.join(dates)}.")
     if numbers := unsupported_numbers(text, facts):
         found.append(
             f"Numbers not in the data: {', '.join(f'{n:g}' for n in numbers)}."

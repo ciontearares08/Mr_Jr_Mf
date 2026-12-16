@@ -1,6 +1,7 @@
 from api.alerts.texts import field_summary
 from api.routers.stubs import stub_overview
-from api.summary.checks import problems, sentences, unsupported_numbers
+from api.summary.checks import problems, sentences, tidy, unsupported_numbers
+from api.summary.facts import key_points
 from api.summary.prompt import summary_facts, user_message
 
 
@@ -30,7 +31,9 @@ def test_a_stale_source_is_listed_as_out_of_date() -> None:
     overview = stub_overview()
     overview.weather.stale = True
 
-    assert summary_facts(overview)["out_of_date"] == ["weather"]
+    out_of_date = summary_facts(overview)["out_of_date"]
+    assert [part["data"] for part in out_of_date] == ["weather"]
+    assert out_of_date[0]["last_updated"]
 
 
 def test_a_number_from_the_data_is_supported() -> None:
@@ -62,3 +65,40 @@ def test_jargon_markdown_and_length_are_problems() -> None:
     assert any("Technical words: lai" in p for p in found)
     assert "Markdown or emoji." in found
     assert any(p.startswith("More than") for p in found)
+
+
+def test_old_alerts_come_first_and_nothing_is_called_safe() -> None:
+    overview = stub_overview()
+    overview.alerts.stale = True
+    overview.alerts.items = []
+
+    points = key_points(overview)
+
+    assert "days old" in points[0]
+    assert not any("Nothing needs action" in p for p in points)
+
+
+def test_a_quiet_field_says_nothing_needs_action() -> None:
+    overview = stub_overview()
+    overview.alerts.items = []
+    for part in (overview.stage, overview.alerts, overview.satellite, overview.weather):
+        part.stale = False
+    overview.satellite.consistency = "on_track"
+
+    assert "nothing needs action" in " ".join(key_points(overview)).lower()
+
+
+def test_an_order_to_irrigate_is_a_problem() -> None:
+    text = "Urgent irrigation is needed because the soil is dry. Flag leaf is next."
+
+    assert "Advice stronger than the alert." in problems(text, facts())
+    assert not any(
+        "stronger" in p
+        for p in problems("Consider irrigation. Flag leaf is next.", facts())
+    )
+
+
+def test_tidy_splits_semicolons_and_joins_lines() -> None:
+    text = "Soil water is low; check the field.  \nFlag leaf is next."
+
+    assert tidy(text) == "Soil water is low. Check the field. Flag leaf is next."
