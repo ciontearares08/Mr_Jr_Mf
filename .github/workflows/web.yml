@@ -1,6 +1,8 @@
 name: Web
 
 on:
+  # The deploy workflow runs these checks before it deploys
+  workflow_call:
   pull_request:
     paths:
       - "apps/web/**"
@@ -12,7 +14,8 @@ on:
       - ".github/workflows/web.yml"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # The name keeps the run apart from the same checks inside the deploy
+  group: web-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:

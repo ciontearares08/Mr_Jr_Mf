@@ -116,6 +116,19 @@ Pull the code you want to deploy, then run `bash deploy/gcp/deploy.sh` again. It
 
 If the pull changed `deploy/gcp/setup.sh` or `config.sh`, run `bash deploy/gcp/setup.sh` first. It is safe to run again, and it gives new roles and secrets before the deploy needs them.
 
+## Deploy on merge to main
+
+GitHub Actions can run `deploy.sh` after every push to main (`.github/workflows/deploy.yml`). It first runs the API, web and sim checks, and it deploys only when all of them pass. It signs in to Google Cloud with Workload Identity Federation, so GitHub stores no key, and only this repository's main branch can deploy.
+
+To turn it on, do these steps once:
+
+1. Run `bash deploy/gcp/ci.sh` from the repo root, as a project owner. It makes the deployer service account `agri-deploy` and the identity pool, and writes `deploy/gcp/ci.env`.
+2. Commit `deploy/gcp/ci.env` and merge it to main. The file holds no secret.
+
+Every later push to main that changes `apps/`, `deploy/` or the workflow then deploys. To deploy by hand, open Actions in GitHub, select Deploy, and click Run workflow. Only one deploy runs at a time.
+
+The automatic deploy skips step 6 of `deploy.sh`, because the deployer may not change secret access. `llm.sh`, `seed.sh` and the scripts that store secrets stay manual. To stop the automatic deploys, run `gcloud iam workload-identity-pools delete github --location=global`.
+
 ## Demo data
 
 Run `bash deploy/gcp/seed.sh` the day before a demo, never during it. The first time, it asks for the two demo passwords (at least 12 characters) and stores them in Secret Manager. It creates the presenter, the farmer and two fields, and queues their jobs. Wait until both jobs are `done`. The first job in each DMI cell downloads years of weather, so this takes several minutes.

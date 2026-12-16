@@ -1,0 +1,77 @@
+name: Deploy
+
+# Deploys main to Google Cloud (S7-03): the same deploy/gcp/deploy.sh that a
+# person runs, after the API, web and sim checks pass. Main has no branch
+# protection, so the checks run here again. Set up once with
+# deploy/gcp/ci.sh, which writes deploy/gcp/ci.env.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/**"
+      - "deploy/**"
+      - ".github/workflows/deploy.yml"
+  # By hand: Actions, Deploy, Run workflow. Only main can deploy (ci.sh).
+  workflow_dispatch:
+
+# One deploy at a time, and a running deploy is never cancelled, so the
+# migrations never stop halfway. A merge during a deploy waits. GitHub keeps
+# one waiting run: a newer merge replaces it, and that run deploys the newest
+# main.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  api:
+    uses: ./.github/workflows/api.yml
+  web:
+    uses: ./.github/workflows/web.yml
+  sim:
+    uses: ./.github/workflows/sim.yml
+
+  deploy:
+    needs: [api, web, sim]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # The first build of the sim image takes up to 20 minutes
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      # The token that Google trades for the deployer's access
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read deploy/gcp/ci.env
+        id: ci
+        run: |
+          if [[ ! -f deploy/gcp/ci.env ]]; then
+            echo "::warning::No deploy/gcp/ci.env. Run deploy/gcp/ci.sh once, then commit the file."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          grep -E '^[A-Z_]+=' deploy/gcp/ci.env >> "$GITHUB_OUTPUT"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - uses: google-github-actions/auth@v2
+        if: steps.ci.outputs.ready == 'true'
+        with:
+          workload_identity_provider: ${{ steps.ci.outputs.WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ steps.ci.outputs.DEPLOY_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+        if: steps.ci.outputs.ready == 'true'
+        with:
+          project_id: ${{ steps.ci.outputs.PROJECT_ID }}
+
+      - name: Deploy
+        if: steps.ci.outputs.ready == 'true'
+        env:
+          PROJECT_ID: ${{ steps.ci.outputs.PROJECT_ID }}
+          # The deployer may not change secret access (deploy.sh step 6)
+          SECRET_CLEANUP: "off"
+        run: bash deploy/gcp/deploy.sh

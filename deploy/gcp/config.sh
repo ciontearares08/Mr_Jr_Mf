@@ -37,6 +37,8 @@ API_SA="agri-api@${PROJECT_ID}.iam.gserviceaccount.com"
 WORKER_SA="agri-worker@${PROJECT_ID}.iam.gserviceaccount.com"
 SIM_SA="agri-sim@${PROJECT_ID}.iam.gserviceaccount.com"
 MIGRATE_SA="agri-migrate@${PROJECT_ID}.iam.gserviceaccount.com"
+# Runs deploy.sh from GitHub Actions (made by ci.sh, not setup.sh)
+DEPLOY_SA="agri-deploy@${PROJECT_ID}.iam.gserviceaccount.com"
 
 # Secret Manager names
 # database-url connects as postgres (migrations only), database-url-app as

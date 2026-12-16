@@ -221,22 +221,28 @@ gcloud run worker-pools deploy "${WORKER_POOL}" \
     --args=-m,api.jobs.worker \
     --instances=1
 
-echo "6. Only the migrations may read the postgres URL"
-# Before follow-up 11 the site and the worker read database-url. Taken away
-# only now, after their new revisions use database-url-app: a cold start of
-# an old revision still needs it. Removes a binding only if it is there, and
-# any error stops the deploy, so the access is never left in place unseen.
-for sa in "${API_SA}" "${WORKER_SA}"; do
-    has_access="$(gcloud secrets get-iam-policy "${SECRET_DATABASE_URL}" \
-        --flatten="bindings[].members" \
-        --filter="bindings.role=roles/secretmanager.secretAccessor AND bindings.members=serviceAccount:${sa}" \
-        --format="value(bindings.members)")"
-    if [[ -n "${has_access}" ]]; then
-        gcloud secrets remove-iam-policy-binding "${SECRET_DATABASE_URL}" \
-            --member="serviceAccount:${sa}" \
-            --role=roles/secretmanager.secretAccessor >/dev/null
-    fi
-done
+if [[ "${SECRET_CLEANUP:-on}" == "off" ]]; then
+    # The GitHub deployer (ci.sh) may not change secret access. A person ran
+    # this step in an earlier deploy.
+    echo "6. Skipped: secret access stays as it is (SECRET_CLEANUP=off)"
+else
+    echo "6. Only the migrations may read the postgres URL"
+    # Before follow-up 11 the site and the worker read database-url. Taken away
+    # only now, after their new revisions use database-url-app: a cold start of
+    # an old revision still needs it. Removes a binding only if it is there, and
+    # any error stops the deploy, so the access is never left in place unseen.
+    for sa in "${API_SA}" "${WORKER_SA}"; do
+        has_access="$(gcloud secrets get-iam-policy "${SECRET_DATABASE_URL}" \
+            --flatten="bindings[].members" \
+            --filter="bindings.role=roles/secretmanager.secretAccessor AND bindings.members=serviceAccount:${sa}" \
+            --format="value(bindings.members)")"
+        if [[ -n "${has_access}" ]]; then
+            gcloud secrets remove-iam-policy-binding "${SECRET_DATABASE_URL}" \
+                --member="serviceAccount:${sa}" \
+                --role=roles/secretmanager.secretAccessor >/dev/null
+        fi
+    done
+fi
 
 echo
 echo "Deployed ${TAG}"
