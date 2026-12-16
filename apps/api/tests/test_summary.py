@@ -102,3 +102,9 @@ def test_tidy_splits_semicolons_and_joins_lines() -> None:
     text = "Soil water is low; check the field.  \nFlag leaf is next."
 
     assert tidy(text) == "Soil water is low. Check the field. Flag leaf is next."
+
+
+def test_a_text_that_stops_in_a_sentence_is_a_problem() -> None:
+    assert "The last sentence does not end." in problems(
+        "The wheat is in the leaf stage. Decide whether to", {}
+    )

@@ -216,6 +216,8 @@ def problems(text: str, facts: dict[str, Any]) -> list[str]:
     found = []
     if not text.strip():
         return ["The text is empty."]
+    if not text.rstrip().endswith((".", "!", "?")):
+        found.append("The last sentence does not end.")
     if len(words(text)) > MAX_WORDS:
         found.append(f"More than {MAX_WORDS} words.")
     count = len(sentences(text))

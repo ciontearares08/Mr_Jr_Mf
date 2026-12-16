@@ -49,6 +49,10 @@ class TemporarySummaryError(Exception):
     """The LLM server is down, loading or busy. Try the request again later."""
 
 
+class CutOffSummaryError(Exception):
+    """The LLM stopped at MAX_TOKENS, so the text ends in the middle."""
+
+
 def enabled() -> bool:
     return bool(LLM_MODEL)
 
@@ -79,6 +83,9 @@ def strip_thinking(text: str) -> str:
     """
     if "</think>" in text:
         text = text.rsplit("</think>", 1)[1]
+    elif text.lstrip().startswith("<think>"):
+        # A draft that never ended has no final text
+        return ""
     return text.strip()
 
 
@@ -108,5 +115,7 @@ def complete(user: str) -> str:
     if response.status_code == 429 or response.status_code >= 500:
         raise TemporarySummaryError(f"The LLM answered {response.status_code}.")
     response.raise_for_status()
-    content = response.json()["choices"][0]["message"].get("content") or ""
-    return strip_thinking(content)
+    choice = response.json()["choices"][0]
+    if choice.get("finish_reason") == "length":
+        raise CutOffSummaryError(f"The LLM stopped at {MAX_TOKENS} tokens.")
+    return strip_thinking(choice["message"].get("content") or "")

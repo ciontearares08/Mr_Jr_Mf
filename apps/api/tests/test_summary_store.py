@@ -3,8 +3,10 @@
 The LLM is a fake function, so the tests need no LLM server.
 """
 
+import datetime as dt
 import uuid
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -21,7 +23,13 @@ from test_field_results import (  # noqa: F401 - fixtures
 from api.db.models.health_summary import HealthSummaryRequest, SummaryStatus
 from api.summary import llm
 from api.summary.store import facts_hash
-from api.summary.worker import take_request, work_summary_once
+from api.summary.worker import (
+    MAX_ATTEMPTS,
+    STUCK_AFTER,
+    now,
+    take_request,
+    work_summary_once,
+)
 
 
 @pytest.fixture
@@ -137,3 +145,41 @@ def test_another_model_makes_a_new_request() -> None:
 def test_the_draft_before_think_is_dropped() -> None:
     assert llm.strip_thinking("draft text.</think>Final text.") == "Final text."
     assert llm.strip_thinking("Final text.") == "Final text."
+
+
+def test_a_draft_that_never_ends_gives_no_text() -> None:
+    assert llm.strip_thinking("<think>The field is dry, so") == ""
+
+
+def test_a_text_cut_off_at_max_tokens_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(llm, "LLM_URL", "http://llm.test")
+    reply = {"choices": [{"finish_reason": "length", "message": {"content": "A"}}]}
+    request = httpx.Request("POST", "http://llm.test/v1/chat/completions")
+    monkeypatch.setattr(
+        httpx, "post", lambda *a, **k: httpx.Response(200, json=reply, request=request)
+    )
+
+    with pytest.raises(llm.CutOffSummaryError):
+        llm.complete("Facts:\n- x")
+
+
+def test_a_request_that_stops_the_worker_fails_after_the_last_attempt(
+    client: TestClient,
+    db: Session,
+    field_id: int,  # noqa: F811
+    owner: dict[str, str],  # noqa: F811
+    model: str,
+) -> None:
+    add_run(db, field_id, uuid.uuid4())
+    overview(client, field_id, owner)
+    [request] = requests(db)
+    request.status = SummaryStatus.running
+    request.attempts = MAX_ATTEMPTS
+    request.started_at = now() - STUCK_AFTER - dt.timedelta(minutes=1)
+    db.commit()
+
+    assert work_summary_once(db, write=lambda _: "Never asked.") is None
+
+    db.refresh(request)
+    assert request.status == SummaryStatus.failed
+    assert "stopped" in (request.error or "")

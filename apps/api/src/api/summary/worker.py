@@ -38,13 +38,23 @@ def now() -> dt.datetime:
 
 
 def requeue_stuck(db: Session) -> None:
+    """Put back the requests of a worker that stopped. A request that stopped
+    the worker MAX_ATTEMPTS times fails, so it cannot block the jobs forever."""
+    stuck = (
+        HealthSummaryRequest.status == SummaryStatus.running,
+        HealthSummaryRequest.started_at < now() - STUCK_AFTER,
+    )
     db.execute(
         update(HealthSummaryRequest)
-        .where(
-            HealthSummaryRequest.status == SummaryStatus.running,
-            HealthSummaryRequest.started_at < now() - STUCK_AFTER,
+        .where(*stuck, HealthSummaryRequest.attempts >= MAX_ATTEMPTS)
+        .values(
+            status=SummaryStatus.failed,
+            error=f"The worker stopped during the request {MAX_ATTEMPTS} times.",
+            finished_at=now(),
         )
-        .values(status=SummaryStatus.queued)
+    )
+    db.execute(
+        update(HealthSummaryRequest).where(*stuck).values(status=SummaryStatus.queued)
     )
 
 
