@@ -35,7 +35,14 @@ FROM dev AS prod
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     UV_PYTHON_DOWNLOADS=never \
+    UV_NO_CACHE=1 \
     PYTHONUNBUFFERED=1
+
+# The sim does not use the devcontainer's Python tools (py-utils: pipenv,
+# black, mypy and others), GitPython or pip, and Trivy finds old packages in
+# them (NFR-19). uv stays: pip installed it in /usr/local/bin.
+RUN rm -rf /usr/local/py-utils \
+    && python -m pip uninstall -y gitpython pip
 
 # The code keeps the repo layout: apsim.py finds models/ two folders up
 WORKDIR /workspace/apps/sim
