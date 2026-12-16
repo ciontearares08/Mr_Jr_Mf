@@ -1,6 +1,8 @@
 name: API
 
 on:
+  # The deploy workflow runs these checks before it deploys
+  workflow_call:
   pull_request:
     paths:
       - "apps/api/**"
@@ -13,7 +15,8 @@ on:
 
 # Cancel superseded runs on the same branch/PR to save minutes
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # The name keeps the run apart from the same checks inside the deploy
+  group: api-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
