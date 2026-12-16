@@ -14,8 +14,10 @@ on:
   # By hand: Actions, Deploy, Run workflow. Only main can deploy (ci.sh).
   workflow_dispatch:
 
-# One deploy at a time. A merge during a deploy waits, and is not cancelled,
-# so the migrations never stop halfway.
+# One deploy at a time, and a running deploy is never cancelled, so the
+# migrations never stop halfway. A merge during a deploy waits. GitHub keeps
+# one waiting run: a newer merge replaces it, and that run deploys the newest
+# main.
 concurrency:
   group: deploy
   cancel-in-progress: false

@@ -55,7 +55,8 @@ if ! gcloud iam service-accounts describe "${DEPLOY_SA}" >/dev/null 2>&1; then
 fi
 
 echo "3. Roles of the deployer"
-# What deploy.sh does, and nothing more:
+# What deploy.sh does. viewer is broad (it can read the whole project, but
+# no secret values). gcloud builds submit needs it to follow the build's log.
 #   cloudbuild.builds.editor        start the image build
 #   run.admin                       deploy the services, jobs and the worker pool,
 #                                   and let the worker call the sim
@@ -75,9 +76,16 @@ retry gcloud storage buckets add-iam-policy-binding "gs://${PROJECT_ID}_cloudbui
     --role=roles/storage.admin
 # A Cloud Run service or job runs as its own account, and the build as the
 # build account. The deployer may start them as those accounts.
+run_as=("${API_SA}" "${WORKER_SA}" "${SIM_SA}" "${MIGRATE_SA}")
 build_sa="$(gcloud builds get-default-service-account --format='value(serviceAccountEmail)')"
 build_sa="${build_sa##*/}"
-for sa in "${API_SA}" "${WORKER_SA}" "${SIM_SA}" "${MIGRATE_SA}" "${build_sa}"; do
+# Projects made before 2024 build as PROJECT_NUMBER@cloudbuild.gserviceaccount.com.
+# Google manages that account, it takes no bindings, and no caller needs to
+# act as it. Newer projects build as the compute account (see setup.sh).
+if [[ "${build_sa}" == *-compute@developer.gserviceaccount.com ]]; then
+    run_as+=("${build_sa}")
+fi
+for sa in "${run_as[@]}"; do
     retry gcloud iam service-accounts add-iam-policy-binding "${sa}" \
         --member="serviceAccount:${DEPLOY_SA}" \
         --role=roles/iam.serviceAccountUser
@@ -89,9 +97,10 @@ if ! gcloud iam workload-identity-pools describe "${POOL}" --location=global >/d
         --location=global \
         --display-name="GitHub Actions"
 fi
-# Google accepts only tokens of this repository on main. Any other repository
-# or branch, a fork or a pull request gets no access.
-condition="assertion.repository == '${REPOSITORY}' && assertion.ref == 'refs/heads/main'"
+# Google accepts only tokens of the deploy workflow of this repository, run
+# on main. Any other workflow, repository or branch, a fork or a pull request
+# gets no access.
+condition="assertion.repository == '${REPOSITORY}' && assertion.ref == 'refs/heads/main' && assertion.workflow_ref == '${REPOSITORY}/.github/workflows/deploy.yml@refs/heads/main'"
 if gcloud iam workload-identity-pools providers describe "${PROVIDER}" \
     --location=global --workload-identity-pool="${POOL}" >/dev/null 2>&1; then
     gcloud iam workload-identity-pools providers update-oidc "${PROVIDER}" \
