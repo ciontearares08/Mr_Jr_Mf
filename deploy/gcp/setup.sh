@@ -57,6 +57,9 @@ if ! gcloud sql instances describe "${SQL_INSTANCE}" >/dev/null 2>&1; then
         --storage-size=10 \
         --storage-auto-increase \
         --ssl-mode=ENCRYPTED_ONLY \
+        --backup-start-time=03:00 \
+        --retained-backups-count=7 \
+        --backup-location=eu \
         --deletion-protection
 fi
 if ! gcloud sql databases describe "${DB_NAME}" --instance="${SQL_INSTANCE}" >/dev/null 2>&1; then

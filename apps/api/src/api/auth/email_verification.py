@@ -64,7 +64,10 @@ def make_token(user: User, now: datetime | None = None) -> str:
 
 
 def verify_link(user: User) -> str:
-    return f"{APP_URL}/email-verified?token={make_token(user)}"
+    # Fragment (#token=), not query (?token=): browsers never send fragments to
+    # the server, so the token (which holds the user's email and ID) is never
+    # written into Cloud Run or proxy access logs.
+    return f"{APP_URL}/email-verified#token={make_token(user)}"
 
 
 def send_verification_email(user: User) -> bool:

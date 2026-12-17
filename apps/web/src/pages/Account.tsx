@@ -26,12 +26,18 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
+  changeEmail,
   changePassword,
+  deleteAccount,
+  exportAccountData,
   getAccount,
   getAccountFields,
+  getDeletionPreview,
   type Account as AccountData,
   type AccountField,
+  type SoleOwnedField,
 } from "@/services/account";
+import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { AuthError, logoutEverywhere } from "@/services/auth";
 
 // Same limits as Password in apps/api/src/api/schemas/user.py
@@ -60,6 +66,7 @@ export default function Account() {
   const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
   // Changing it loads the page again (the Try again button)
   const [attempt, setAttempt] = useState(0);
+  const currentUser = useCurrentUser();
 
   useEffect(() => {
     let cancelled = false;
@@ -88,6 +95,15 @@ export default function Account() {
     setAttempt((n) => n + 1);
   }
 
+  function handleEmailUpdated(updated: AccountData) {
+    setLoaded((prev) =>
+      prev.status === "ready" ? { ...prev, account: updated } : prev,
+    );
+    if (currentUser.status === "signed_in") {
+      currentUser.reload();
+    }
+  }
+
   return (
     <section className="mx-auto max-w-3xl px-6 py-12">
       <h1 className="mb-8 text-3xl font-bold text-primary">Account</h1>
@@ -114,8 +130,15 @@ export default function Account() {
             fields={loaded.fields}
             canCreate={loaded.account.email_verified}
           />
+          <EmailCard
+            currentEmail={loaded.account.email}
+            hasPassword={loaded.account.has_password}
+            onUpdated={handleEmailUpdated}
+          />
           <PasswordCard hasPassword={loaded.account.has_password} />
+          <DataPrivacyCard />
           <LogoutEverywhereCard />
+          <DeleteAccountCard hasPassword={loaded.account.has_password} />
         </div>
       )}
     </section>
@@ -394,6 +417,382 @@ function LogoutEverywhereCard() {
         <Button variant="destructive" onClick={handleClick} disabled={busy}>
           {busy ? "Logging out..." : "Log out on all devices"}
         </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
+function EmailCard({
+  currentEmail,
+  hasPassword,
+  onUpdated,
+}: {
+  currentEmail: string;
+  hasPassword: boolean;
+  onUpdated: (updated: AccountData) => void;
+}) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Change email</CardTitle>
+        {hasPassword ? (
+          <CardDescription>
+            Update the email address on your account. We will send a new
+            confirmation link to the updated address.
+          </CardDescription>
+        ) : (
+          <CardDescription>
+            You sign in with Google, so your email address is managed by Google.
+            To request an update, contact{" "}
+            <a
+              href="mailto:samswheatapp@gmail.com"
+              className="text-primary underline-offset-4 hover:underline"
+            >
+              samswheatapp@gmail.com
+            </a>
+            .
+          </CardDescription>
+        )}
+      </CardHeader>
+      {hasPassword && (
+        <CardContent>
+          <ChangeEmailForm
+            currentEmail={currentEmail}
+            onUpdated={onUpdated}
+          />
+        </CardContent>
+      )}
+    </Card>
+  );
+}
+
+function ChangeEmailForm({
+  currentEmail,
+  onUpdated,
+}: {
+  currentEmail: string;
+  onUpdated: (updated: AccountData) => void;
+}) {
+  const [newEmail, setNewEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [unlocked, setUnlocked] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setError(null);
+    setDone(false);
+    if (!password) {
+      setError("Enter your current password.");
+      return;
+    }
+    if (newEmail.trim().toLowerCase() === currentEmail.toLowerCase()) {
+      setError("New email must be different from the current email.");
+      return;
+    }
+    setSaving(true);
+    try {
+      const updated = await changeEmail({
+        email: newEmail,
+        current_password: password,
+      });
+      setNewEmail("");
+      setPassword("");
+      setDone(true);
+      onUpdated(updated);
+    } catch (err) {
+      setError(
+        err instanceof AuthError
+          ? err.message
+          : "Could not reach the server. Try again.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit}>
+      <FieldGroup>
+        {error && (
+          <p className="text-sm text-destructive" role="alert">
+            {error}
+          </p>
+        )}
+        {done && (
+          <p className="text-sm text-primary" role="status">
+            Your email address was updated. Check your new inbox for the
+            confirmation link.
+          </p>
+        )}
+        <Field>
+          <FieldLabel htmlFor="new-email">New email address</FieldLabel>
+          <Input
+            id="new-email"
+            type="email"
+            autoComplete="email"
+            value={newEmail}
+            onChange={(e) => setNewEmail(e.target.value)}
+            required
+          />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="email-current-password">
+            Current password
+          </FieldLabel>
+          <Input
+            id="email-current-password"
+            type="password"
+            autoComplete="current-password"
+            readOnly={!unlocked}
+            onPointerDown={() => setUnlocked(true)}
+            onFocus={() => setUnlocked(true)}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+          />
+        </Field>
+        <Field>
+          <Button type="submit" disabled={saving} className="sm:w-fit">
+            {saving ? "Updating email..." : "Update email"}
+          </Button>
+        </Field>
+      </FieldGroup>
+    </form>
+  );
+}
+
+function DataPrivacyCard() {
+  const [downloading, setDownloading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleDownload() {
+    setError(null);
+    setDownloading(true);
+    try {
+      const data = await exportAccountData();
+      const blob = new Blob([JSON.stringify(data, null, 2)], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "sams-account-data.json";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(
+        err instanceof AuthError
+          ? err.message
+          : "Could not download your data. Try again.",
+      );
+    } finally {
+      setDownloading(false);
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Your data &amp; privacy</CardTitle>
+        <CardDescription>
+          Download a portable JSON copy of your account profile, sessions, and
+          fields (GDPR right of access and data portability). See our{" "}
+          <Link
+            to="/privacy"
+            className="text-primary underline-offset-4 hover:underline"
+          >
+            Privacy Policy
+          </Link>{" "}
+          for full details.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col items-start gap-3">
+        {error && (
+          <p className="text-sm text-destructive" role="alert">
+            {error}
+          </p>
+        )}
+        <Button
+          variant="outline"
+          onClick={handleDownload}
+          disabled={downloading}
+        >
+          {downloading ? "Preparing download..." : "Download my data (JSON)"}
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
+function DeleteAccountCard({ hasPassword }: { hasPassword: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [preview, setPreview] = useState<SoleOwnedField[] | null>(null);
+  const [loadingPreview, setLoadingPreview] = useState(false);
+  const [password, setPassword] = useState("");
+  const [unlocked, setUnlocked] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  async function handleStartDelete() {
+    setError(null);
+    setOpen(true);
+    setLoadingPreview(true);
+    try {
+      const result = await getDeletionPreview();
+      setPreview(result.sole_owned_fields);
+    } catch (err) {
+      setError(
+        err instanceof AuthError
+          ? err.message
+          : "Could not check which fields will be affected. Try again.",
+      );
+    } finally {
+      setLoadingPreview(false);
+    }
+  }
+
+  async function handleConfirmDelete(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setError(null);
+    if (!confirmed) {
+      setError("Confirm that you understand this action is permanent.");
+      return;
+    }
+    if (hasPassword && !password) {
+      setError("Enter your current password to delete your account.");
+      return;
+    }
+    setDeleting(true);
+    try {
+      await deleteAccount({
+        confirm: true,
+        current_password: hasPassword ? password : null,
+      });
+    } catch (err) {
+      setError(
+        err instanceof AuthError
+          ? err.message
+          : "Could not delete your account. Try again.",
+      );
+      setDeleting(false);
+    }
+  }
+
+  return (
+    <Card className="border-destructive/50">
+      <CardHeader>
+        <CardTitle className="text-destructive">Delete account</CardTitle>
+        <CardDescription>
+          Permanently erase your account, login sessions, Google link, and any
+          fields where you are the only owner. Your email will also be removed
+          from any field invitation lists. This cannot be undone.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col items-start gap-4">
+        {!open ? (
+          <Button variant="destructive" onClick={handleStartDelete}>
+            Delete my account
+          </Button>
+        ) : (
+          <form onSubmit={handleConfirmDelete} className="w-full space-y-4">
+            {loadingPreview ? (
+              <p className="text-sm text-muted-foreground">
+                Checking your fields...
+              </p>
+            ) : (
+              preview &&
+              preview.length > 0 && (
+                <div
+                  className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm"
+                  role="alert"
+                >
+                  <p className="font-medium text-destructive">
+                    Warning: the following{" "}
+                    {preview.length === 1 ? "field has" : "fields have"} no
+                    other owner and will be permanently deleted along with all
+                    simulation and satellite data:
+                  </p>
+                  <ul className="mt-1.5 list-disc pl-5">
+                    {preview.map((field) => (
+                      <li key={field.id}>{field.name}</li>
+                    ))}
+                  </ul>
+                  <p className="mt-1.5 text-muted-foreground">
+                    To keep a field, invite another owner in its field settings
+                    before deleting your account.
+                  </p>
+                </div>
+              )
+            )}
+
+            {error && (
+              <p className="text-sm text-destructive" role="alert">
+                {error}
+              </p>
+            )}
+
+            {hasPassword && (
+              <Field>
+                <FieldLabel htmlFor="delete-account-password">
+                  Current password
+                </FieldLabel>
+                <Input
+                  id="delete-account-password"
+                  type="password"
+                  autoComplete="current-password"
+                  readOnly={!unlocked}
+                  onPointerDown={() => setUnlocked(true)}
+                  onFocus={() => setUnlocked(true)}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
+              </Field>
+            )}
+
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={confirmed}
+                onChange={(e) => setConfirmed(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span>
+                I understand that deleting my account is permanent and cannot be
+                undone.
+              </span>
+            </label>
+
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="submit"
+                variant="destructive"
+                disabled={deleting || loadingPreview}
+              >
+                {deleting ? "Deleting account..." : "Permanently delete account"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setOpen(false);
+                  setPassword("");
+                  setConfirmed(false);
+                  setError(null);
+                }}
+                disabled={deleting}
+              >
+                Cancel
+              </Button>
+            </div>
+          </form>
+        )}
       </CardContent>
     </Card>
   );

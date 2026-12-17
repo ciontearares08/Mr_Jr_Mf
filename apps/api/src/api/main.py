@@ -80,6 +80,9 @@ app.include_router(field_results_router)
 app.include_router(satellite_router)
 app.include_router(jobs_router)
 app.include_router(auth_router)
-app.include_router(stubs_router)
+# Stub routes return hardcoded demo CSV data: only expose them in development,
+# like /docs and /openapi.json.
+if os.getenv("APP_ENV") == "development":
+    app.include_router(stubs_router)
 app.include_router(settings_router)
 app.include_router(sharing_router)

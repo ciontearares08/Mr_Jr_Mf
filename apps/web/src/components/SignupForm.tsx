@@ -163,6 +163,11 @@ export function SignupForm({
           </form>
         </CardContent>
       </Card>
+      <FieldDescription className="px-6 text-center">
+        By creating an account, you agree to our{" "}
+        <Link to="/terms">Terms of Service</Link> and acknowledge our{" "}
+        <Link to="/privacy">Privacy Policy</Link>.
+      </FieldDescription>
     </div>
   );
 }

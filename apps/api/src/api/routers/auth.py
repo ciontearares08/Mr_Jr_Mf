@@ -32,9 +32,11 @@ from fastapi import (
 )
 from fastapi.responses import RedirectResponse
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
+from geoalchemy2.shape import to_shape
 from jwt.exceptions import InvalidTokenError
 from psycopg.errors import UniqueViolation
 from pwdlib import PasswordHash
+from shapely.geometry import mapping
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -43,15 +45,28 @@ from starlette.concurrency import run_in_threadpool
 from api import google_login
 from api.auth import email_verification
 from api.db.models.auth_session import AuthSession
+from api.db.models.field import Field
+from api.db.models.field_allowed_email import FieldAllowedEmail
+from api.db.models.field_member import FieldMember, FieldRole
 from api.db.models.oauth_account import OAuthAccount
 from api.db.models.user import User
 from api.db.session import get_db
 from api.rate_limit import RateLimiter, check
+from api.schemas.common import GeoJSONPolygon
 from api.schemas.user import (
+    AccountDeleteRequest,
+    AccountDeletionPreview,
     AuthProviders,
+    EmailChange,
+    ExportedAllowedEmail,
+    ExportedField,
+    ExportedOAuthAccount,
+    ExportedSession,
     PasswordChange,
+    SoleOwnedField,
     Token,
     UserCreate,
+    UserDataExport,
     UserRead,
     VerifyEmailRequest,
     VerifyEmailResult,
@@ -457,12 +472,14 @@ def abandoned_account(email: str, db: Session) -> User | None:
     so two registrations at the same moment cannot both take it over.
     """
     cutoff = datetime.now(UTC) - email_verification.TOKEN_LIFETIME
+    has_fields = select(FieldMember.user_id).where(FieldMember.user_id == User.id)
     return db.scalar(
         select(User)
         .where(
             User.email == email,
             User.email_verified_at.is_(None),
             User.created_at < cutoff,
+            ~has_fields.exists(),
         )
         .with_for_update()
     )
@@ -615,6 +632,210 @@ def logout_everywhere(
 
 @router.get("/me", response_model=UserRead)
 def read_current_user(user: CurrentUser) -> UserRead:
+    return UserRead.model_validate(user)
+
+
+def sole_owned_fields_for(
+    user_id: UUID, db: Session, *, lock: bool = False
+) -> list[Field]:
+    """Fields where user_id is the only owner.
+
+    When lock=True, locks the FieldMember owner rows for those fields first so
+    a concurrent co-owner removal cannot leave an orphaned field.
+    """
+    owned_ids = list(
+        db.scalars(
+            select(FieldMember.field_id).where(
+                FieldMember.user_id == user_id,
+                FieldMember.role == FieldRole.owner,
+            )
+        )
+    )
+    if not owned_ids:
+        return []
+    owner_query = select(FieldMember.field_id, FieldMember.user_id).where(
+        FieldMember.field_id.in_(owned_ids),
+        FieldMember.role == FieldRole.owner,
+    )
+    if lock:
+        owner_query = owner_query.with_for_update()
+    owners_by_field: dict[int, set[UUID]] = {}
+    for field_id, owner_id in db.execute(owner_query):
+        owners_by_field.setdefault(field_id, set()).add(owner_id)
+    sole_ids = [
+        field_id for field_id, owners in owners_by_field.items() if owners == {user_id}
+    ]
+    if not sole_ids:
+        return []
+    return list(
+        db.scalars(
+            select(Field).where(Field.id.in_(sole_ids)).order_by(Field.id.desc())
+        )
+    )
+
+
+@router.get("/me/export", response_model=UserDataExport)
+def export_current_user_data(
+    user: CurrentUser, response: Response, db: DbSession
+) -> UserDataExport:
+    """Download a portable JSON copy of the user's personal data (GDPR Art. 15 & 20)."""
+    now = datetime.now(UTC)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Content-Disposition"] = (
+        'attachment; filename="sams-account-data.json"'
+    )
+
+    oauth_rows = db.scalars(
+        select(OAuthAccount)
+        .where(OAuthAccount.user_id == user.id)
+        .order_by(OAuthAccount.created_at)
+    ).all()
+    session_rows = db.scalars(
+        select(AuthSession)
+        .where(AuthSession.user_id == user.id, AuthSession.expires_at > now)
+        .order_by(AuthSession.created_at)
+    ).all()
+    field_rows = db.execute(
+        select(Field, FieldMember)
+        .join(FieldMember, FieldMember.field_id == Field.id)
+        .where(FieldMember.user_id == user.id)
+        .order_by(Field.id.desc())
+    ).all()
+
+    owned_ids = [
+        field.id for field, member in field_rows if member.role == FieldRole.owner
+    ]
+    allowed_by_field: dict[int, list[ExportedAllowedEmail]] = {}
+    if owned_ids:
+        for row in db.scalars(
+            select(FieldAllowedEmail)
+            .where(FieldAllowedEmail.field_id.in_(owned_ids))
+            .order_by(FieldAllowedEmail.field_id, FieldAllowedEmail.email)
+        ):
+            allowed_by_field.setdefault(row.field_id, []).append(
+                ExportedAllowedEmail(
+                    email=row.email,
+                    role=row.role.value,
+                    created_at=row.created_at,
+                    used_at=row.used_at,
+                )
+            )
+
+    exported_fields = [
+        ExportedField(
+            id=field.id,
+            name=field.name,
+            role=member.role.value,
+            joined_at=member.created_at,
+            area_ha=field.area_ha,
+            geometry=GeoJSONPolygon.model_validate(mapping(to_shape(field.geom))),
+            sowing_date=field.sowing_date,
+            sowing_window_start=field.sowing_window_start,
+            sowing_window_end=field.sowing_window_end,
+            created_at=field.created_at,
+            allowed_emails=(
+                allowed_by_field.get(field.id, [])
+                if member.role == FieldRole.owner
+                else None
+            ),
+        )
+        for field, member in field_rows
+    ]
+
+    return UserDataExport(
+        exported_at=now,
+        user=UserRead.model_validate(user),
+        oauth_accounts=[
+            ExportedOAuthAccount(provider=row.provider, created_at=row.created_at)
+            for row in oauth_rows
+        ],
+        sessions=[
+            ExportedSession(
+                id=row.id,
+                created_at=row.created_at,
+                refreshed_at=row.refreshed_at,
+                expires_at=row.expires_at,
+            )
+            for row in session_rows
+        ],
+        fields=exported_fields,
+    )
+
+
+@router.get("/me/deletion-preview", response_model=AccountDeletionPreview)
+def preview_account_deletion(
+    user: CurrentUser, db: DbSession
+) -> AccountDeletionPreview:
+    """List fields that will be permanently deleted if the user deletes their account."""
+    sole_owned = sole_owned_fields_for(user.id, db)
+    return AccountDeletionPreview(
+        sole_owned_fields=[
+            SoleOwnedField(id=field.id, name=field.name) for field in sole_owned
+        ]
+    )
+
+
+@router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
+def delete_current_user(
+    data: AccountDeleteRequest,
+    auth_session: CurrentSession,
+    response: Response,
+    db: DbSession,
+) -> None:
+    """Permanently delete the current user's account and sole-owned fields
+    (GDPR Art. 17 right to erasure)."""
+    user = auth_session.user
+    if user.password_hash is not None:
+        if not data.current_password:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Enter your current password to delete your account",
+            )
+        check_current_password(user, data.current_password)
+
+    # Delete fields where this user is the sole owner so no orphaned fields remain
+    for field in sole_owned_fields_for(user.id, db, lock=True):
+        db.delete(field)
+
+    # Remove the user's email from any remaining field invite lists
+    db.execute(delete(FieldAllowedEmail).where(FieldAllowedEmail.email == user.email))
+
+    # Deleting the user cascades auth_sessions, oauth_accounts, and remaining
+    # field_members rows on shared fields.
+    db.delete(user)
+    db.commit()
+    clear_refresh_cookie(response)
+
+
+@router.patch("/email", response_model=UserRead)
+def change_email(
+    data: EmailChange, auth_session: CurrentSession, db: DbSession
+) -> UserRead:
+    """Update the account's email address and send a new confirmation link
+    (GDPR Art. 16 right to rectification)."""
+    user = auth_session.user
+    check_current_password(user, data.current_password)
+
+    if data.email == user.email:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="New email must be different from the current email",
+        )
+
+    check(VERIFY_EMAILS_PER_USER.acquire(str(user.id)))
+
+    # If someone registered this address >24h ago and never confirmed it,
+    # free it up just like registration does.
+    abandoned = abandoned_account(data.email, db)
+    if abandoned is not None and abandoned.id != user.id:
+        db.delete(abandoned)
+        db.flush()
+
+    user.email = data.email
+    user.email_verified_at = None
+    commit_unique_email(db)
+    db.refresh(user)
+    email_verification.send_verification_email(user)
     return UserRead.model_validate(user)
 
 

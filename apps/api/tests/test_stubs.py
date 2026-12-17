@@ -1,11 +1,16 @@
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from api.main import app
 from api.routers.stubs import _farmer_names, _rows
+from api.routers.stubs import router as stubs_router
 from api.schemas.overview import Overview
 from api.schemas.timeline import Timeline, TimelineDetails
 
-client = TestClient(app)
+# Stub routes are only mounted on api.main.app when APP_ENV=development, so
+# mount the router directly here to test its responses in any environment.
+stub_app = FastAPI()
+stub_app.include_router(stubs_router)
+client = TestClient(stub_app)
 
 
 def test_every_stub_stage_has_a_farmer_name() -> None:

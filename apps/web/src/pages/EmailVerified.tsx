@@ -40,8 +40,20 @@ function resultOf(value: string | null): Result | null {
     : null;
 }
 
+function tokenFromLocation(searchParams: URLSearchParams): string | null {
+  // Primary: URL fragment (#token=...) so the token is never sent to the
+  // server or written into proxy/Cloud Run logs. Fallback to ?token= for any
+  // confirmation links sent before this change.
+  const hash = window.location.hash.replace(/^#/, "");
+  if (hash) {
+    const hashToken = new URLSearchParams(hash).get("token");
+    if (hashToken) return hashToken;
+  }
+  return searchParams.get("token");
+}
+
 /**
- * Where the link in the confirmation email goes (S9-04), with ?token=. The
+ * Where the link in the confirmation email goes (S9-04), with #token=. The
  * page shows a Confirm button that posts the token to POST /auth/verify-email.
  * Opening the link alone confirms nothing, because mail scanners open links
  * on their own.
@@ -56,14 +68,22 @@ function resultOf(value: string | null): Result | null {
 export default function EmailVerified() {
   const [searchParams, setSearchParams] = useSearchParams();
   // Read once: the effect below removes it from the address
-  const [token] = useState(() => searchParams.get("token"));
+  const [token] = useState(() => tokenFromLocation(searchParams));
   const [confirming, setConfirming] = useState(false);
   const [failed, setFailed] = useState(false);
   const user = useCurrentUser();
   const result = resultOf(searchParams.get("result"));
 
   useEffect(() => {
-    if (searchParams.has("token")) {
+    const hasHashToken = window.location.hash.includes("token=");
+    if (hasHashToken) {
+      window.history.replaceState(
+        window.history.state,
+        "",
+        window.location.pathname + window.location.search,
+      );
+    }
+    if (searchParams.has("token") || (hasHashToken && !token)) {
       setSearchParams(token ? {} : { result: "invalid" }, { replace: true });
     }
   }, [searchParams, setSearchParams, token]);

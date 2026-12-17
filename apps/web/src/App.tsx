@@ -14,6 +14,8 @@ import Signup from "./pages/Signup";
 import GoogleDone from "./pages/GoogleDone";
 import EmailVerified from "./pages/EmailVerified";
 import Help from "./pages/Help";
+import Privacy from "./pages/Privacy";
+import Terms from "./pages/Terms";
 import EmptyStart from "./pages/EmptyStart";
 import Account from "./pages/Account";
 import { Spinner } from "@/components/ui/spinner";
@@ -78,6 +80,8 @@ export default function App() {
             }
           />
           <Route path="/help" element={<Help />} />
+          <Route path="/privacy" element={<Privacy />} />
+          <Route path="/terms" element={<Terms />} />
           <Route path="/fieldmap" element={<FieldMap />} />
           {/* Pages that need a login: the field routes (S4-45) and the
               account page */}

@@ -182,6 +182,11 @@ export async function restoreSession(): Promise<boolean> {
   return (await refreshAccessToken()) !== null;
 }
 
+/** Mark this tab signed out locally (e.g. after DELETE /auth/me). */
+export function clearSessionState(): void {
+  setState({ status: "signed_out" });
+}
+
 /** Sign out on the server and in this tab, even if the call fails. */
 export async function logout(): Promise<void> {
   const headers = new Headers();

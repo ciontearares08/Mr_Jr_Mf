@@ -78,7 +78,8 @@ export default function JoinField() {
                   required
                 />
                 <FieldDescription>
-                  You join with the role that the owner gave your email.
+                  You join with the role that the owner gave your email. Other
+                  members of the field will be able to see your email address.
                 </FieldDescription>
               </Field>
               <Field>
