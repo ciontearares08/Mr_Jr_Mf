@@ -39,7 +39,10 @@ export default function GuestOnly({ children }: { children: ReactNode }) {
   if (signedIn) {
     const from = fromState(location.state);
     return (
-      <Navigate to={from ? `${from.pathname}${from.search}` : "/"} replace />
+      <Navigate
+        to={from ? `${from.pathname}${from.search}` : "/fields"}
+        replace
+      />
     );
   }
   return <>{children}</>;

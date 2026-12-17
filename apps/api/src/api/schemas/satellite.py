@@ -16,6 +16,10 @@ class SatelliteObservationRead(BaseModel):
 
 
 class SatelliteSeries(BaseModel):
+    updated_at: datetime.datetime | None = Field(
+        default=None,
+        description="When the latest stored Sentinel-2 observation was fetched",
+    )
     observations: list[SatelliteObservationRead] = Field(
         description="Clear dates up to the demo date, oldest first"
     )

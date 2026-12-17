@@ -6,8 +6,12 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from shapely.validation import explain_validity
 
 from api.db.models.field_member import FieldRole
+from api.geometry import area_ha
 from api.schemas.common import GeoJSONPolygon
 from api.weather.grid import is_inside_dmi_grid
+
+MAX_FIELD_AREA_HA = 10_000.0
+MAX_POLYGON_VERTICES = 1_000
 
 
 class SowingWindow(BaseModel):
@@ -42,6 +46,11 @@ class FieldUpdate(BaseModel):
         # Leave the name out to keep it. A field always has a name.
         if value is None:
             raise ValueError("The name cannot be null")
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                raise ValueError("The name cannot be blank")
+            return stripped
         return value
 
     @model_validator(mode="after")
@@ -71,15 +80,34 @@ class FieldCreate(BaseModel):
             raise ValueError("Give a sowing date or a sowing window")
         return self
 
+    @field_validator("name", mode="before")
+    @classmethod
+    def name_is_not_blank(cls, value: object) -> object:
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                raise ValueError("The name cannot be blank")
+            return stripped
+        return value
+
     @field_validator("geometry")
     @classmethod
     def must_be_a_valid_polygon(cls, geometry: GeoJSONPolygon) -> GeoJSONPolygon:
+        vertex_count = sum(len(ring) for ring in geometry.coordinates)
+        if vertex_count > MAX_POLYGON_VERTICES:
+            raise ValueError(
+                f"The polygon has too many vertices (max {MAX_POLYGON_VERTICES})"
+            )
         polygon = geometry.shape
         if not polygon.is_valid:
             # For example "Self-intersection[10.39 55.405]" or "Hole lies outside shell".
             raise ValueError(f"The polygon is not valid: {explain_validity(polygon)}")
         if polygon.area == 0:
             raise ValueError("The polygon has no area")
+        if area_ha(polygon) > MAX_FIELD_AREA_HA:
+            raise ValueError(
+                f"The field is too large (max {int(MAX_FIELD_AREA_HA)} ha)"
+            )
         return geometry
 
     @field_validator("geometry")

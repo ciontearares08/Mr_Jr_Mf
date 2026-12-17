@@ -280,7 +280,34 @@ def test_an_unexpected_error_fails_the_job_instead_of_leaving_it_running(
 
     [run] = runs_of(db, field)
     assert run.status == RunStatus.failed
-    assert run.error.startswith("The worker failed: KeyError")
+    assert (
+        run.error == "The simulation worker hit an unexpected error. Try again later."
+    )
+    assert "KeyError" not in run.error
+
+
+def test_empty_daily_rows_fails_the_run(db: Session, field: Field) -> None:
+    add_season_weather(db)
+    queue_job(db, field.id, [SEASON], INPUTS)
+
+    def empty_daily_sim(body: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "members": [
+                {
+                    "season": SEASON,
+                    "status": "ok",
+                    "sowing_date": "2025-10-01",
+                    "runtime_ms": 10,
+                    "daily": [],
+                }
+            ]
+        }
+
+    worker.work_once(db, empty_daily_sim)
+
+    [run] = runs_of(db, field)
+    assert run.status == RunStatus.failed
+    assert "no daily results" in (run.error or "").lower()
 
 
 def test_a_failed_member_fails_only_its_own_run(db: Session, field: Field) -> None:

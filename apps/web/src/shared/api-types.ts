@@ -1343,6 +1343,11 @@ export interface components {
         /** SatelliteSeries */
         SatelliteSeries: {
             /**
+             * Updated At
+             * @description When the latest stored Sentinel-2 observation was fetched
+             */
+            updated_at?: string | null;
+            /**
              * Observations
              * @description Clear dates up to the demo date, oldest first
              */
@@ -1506,6 +1511,16 @@ export interface components {
             biomass: components["schemas"]["FloatRange"];
             grain_yield: components["schemas"]["FloatRange"];
             paw: components["schemas"]["FloatRange"];
+            biomass_n?: components["schemas"]["FloatRange"] | null;
+            grain_n?: components["schemas"]["FloatRange"] | null;
+            /** Sw Layers */
+            sw_layers?: components["schemas"]["FloatRange"][] | null;
+            /** Paw Layers */
+            paw_layers?: components["schemas"]["FloatRange"][] | null;
+            /** Temp C */
+            temp_c?: number | null;
+            /** Rain Mm */
+            rain_mm?: number | null;
         };
         /**
          * TimelineDetails

@@ -570,7 +570,7 @@ function MembersCard({
     try {
       await removeMember(fieldId, member.user_id);
       if (leaving) {
-        navigate("/account");
+        navigate("/fields");
         return;
       }
       await onChanged();
@@ -651,7 +651,7 @@ function DeleteFieldCard({ field }: { field: FieldRead }) {
     setBusy(true);
     try {
       await deleteField(field.id);
-      navigate("/account");
+      navigate("/fields");
     } catch (err) {
       setError(errorMessage(err));
       setBusy(false);

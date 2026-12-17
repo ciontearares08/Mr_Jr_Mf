@@ -261,6 +261,14 @@ function SatelliteBody({ loaded }: { loaded: Loaded | null }) {
 
       <p className="text-xs text-muted-foreground">
         {CHECK_TEXT[status]} Means over the field from Sentinel-2.
+        {data.updated_at &&
+          ` Last updated ${new Date(data.updated_at).toLocaleString("en-GB", {
+            day: "numeric",
+            month: "short",
+            year: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+          })}.`}
       </p>
       {downloadNote}
       {errorLine}

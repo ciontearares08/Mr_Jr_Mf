@@ -50,7 +50,7 @@ export default function Navbar() {
           )}
         >
           <Link
-            to="/"
+            to={user.status === "signed_in" ? "/fields" : "/"}
             className="inline-flex shrink-0 items-center gap-2 text-lg font-bold whitespace-nowrap text-primary"
           >
             <Sprout className="size-5" aria-hidden="true" />
@@ -105,11 +105,6 @@ export default function Navbar() {
           >
             Help
           </Link>
-          {fieldId === null && (
-            <Link to="/start" className={buttonVariants({ variant: "ghost" })}>
-              Start Page
-            </Link>
-          )}
 
           {/* Nothing while a reload checks the refresh cookie, so "Login" does
               not flash for a user who is still logged in */}

@@ -52,6 +52,12 @@ class TimelineDay(BaseModel):
     biomass: FloatRange
     grain_yield: FloatRange
     paw: FloatRange
+    biomass_n: FloatRange | None = None
+    grain_n: FloatRange | None = None
+    sw_layers: list[FloatRange] | None = None
+    paw_layers: list[FloatRange] | None = None
+    temp_c: float | None = None
+    rain_mm: float | None = None
 
 
 class TimelineDetails(SourceInfo):

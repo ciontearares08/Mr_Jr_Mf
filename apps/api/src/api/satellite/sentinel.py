@@ -134,6 +134,9 @@ def field_pixels(polygon_utm: Polygon) -> int:
     min_x, min_y, max_x, max_y = polygon_utm.bounds
     columns = math.ceil((max_x - min_x) / RESOLUTION_M)
     rows = math.ceil((max_y - min_y) / RESOLUTION_M)
+    # Guard against unbounded memory allocation for very large bounding boxes.
+    if columns * rows > 250_000:
+        return max(1, round(polygon_utm.area / (RESOLUTION_M**2)))
     xs = [min_x + (i + 0.5) * RESOLUTION_M for i in range(columns)] * rows
     ys = [max_y - (j + 0.5) * RESOLUTION_M for j in range(rows) for _ in range(columns)]
     return max(1, int(contains_xy(polygon_utm, xs, ys).sum()))

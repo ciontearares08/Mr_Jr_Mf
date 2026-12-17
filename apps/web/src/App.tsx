@@ -22,6 +22,7 @@ import { Spinner } from "@/components/ui/spinner";
 import FieldMap from "./components/map/FieldMap";
 import RequireAuth from "./components/RequireAuth";
 import GuestOnly from "./components/GuestOnly";
+import { CurrentUserProvider } from "./hooks/useCurrentUser";
 import {
   FieldList,
   GetField,
@@ -37,7 +38,8 @@ const DataExplorer = lazy(() => import("./pages/dev/DataExplorer"));
 export default function App() {
   return (
     <BrowserRouter>
-      <Routes>
+      <CurrentUserProvider>
+        <Routes>
         {/* MainLayout supplies the Navbar (Header) and Footer */}
         <Route element={<MainLayout />}>
           <Route path="/" element={<Landing />} />
@@ -64,7 +66,6 @@ export default function App() {
               </GuestOnly>
             }
           />
-          <Route path="/start" element={<EmptyStart />} />
           <Route
             path="/dev/data"
             element={
@@ -92,6 +93,7 @@ export default function App() {
               </RequireAuth>
             }
           >
+            <Route path="/start" element={<EmptyStart />} />
             <Route path="/account" element={<Account />} />
             <Route path="/fields" element={<FieldList />} />
             <Route path="/fields/join" element={<JoinField />} />
@@ -107,7 +109,8 @@ export default function App() {
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
-      </Routes>
+        </Routes>
+      </CurrentUserProvider>
     </BrowserRouter>
   );
 }

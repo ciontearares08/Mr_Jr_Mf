@@ -73,19 +73,19 @@ export default function FieldList() {
             overview.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Link
-            to="/fields/join"
-            className={buttonVariants({ variant: "outline", size: "lg" })}
-          >
-            Join a field
-          </Link>
-          {loaded.status === "ready" && loaded.canCreate && (
+        {loaded.status === "ready" && loaded.canCreate && (
+          <div className="flex flex-wrap gap-2">
+            <Link
+              to="/fields/join"
+              className={buttonVariants({ variant: "outline", size: "lg" })}
+            >
+              Join a field
+            </Link>
             <Link to="/fields/new" className={buttonVariants({ size: "lg" })}>
               New field
             </Link>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
       {loaded.status === "loading" && (

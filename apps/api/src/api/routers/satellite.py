@@ -41,8 +41,10 @@ def read_satellite(field_id: int, user: CurrentUser, db: DbSession) -> Satellite
     # Rows of an earlier season, or from before a sowing date that moved later
     if first_day is not None:
         query = query.where(SatelliteObservation.date >= first_day)
-    rows = db.scalars(query)
+    rows = list(db.scalars(query))
+    updated_at = max((row.fetched_at for row in rows), default=None)
     return SatelliteSeries(
+        updated_at=updated_at,
         complete=complete,
         observations=[
             SatelliteObservationRead(

@@ -129,7 +129,10 @@ def shown_job(
     """
     runs = current_job_runs(db, field.id, current_inputs_hash(field, demo_date))
     if runs and job_status(runs) == JobStatus.done:
-        return finished_job(db, runs[0].job_id), None
+        try:
+            return finished_job(db, runs[0].job_id), None
+        except LookupError:
+            pass
     job = finished_job_or_409(db, field.id)
     if not runs:
         return job, None
@@ -164,6 +167,11 @@ class StageStarts:
         Before sowing, the crop is in no stage yet, so this returns the first
         stage (Sowing) with its date in the future.
         """
+        if not self.stages:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "Simulation results have no recorded growth stages.",
+            )
         current = self.stages[0]
         for stage, dates in self.stages:
             if date_range(dates).median <= demo_date:
@@ -299,7 +307,12 @@ def sowing(field: Field, job: FinishedJob, demo_date: dt.date) -> Sowing:
 
 
 def weather_on(db: DbSession, cell_id: str | None, date: dt.date) -> Weather | None:
-    """The weather card: DMI's stored day for the field's cell."""
+    """The weather card: DMI's stored day for the field's cell.
+
+    When data for `date` is missing, falls back to the latest stored complete
+    day on or before `date` and marks it stale so the UI can show the last
+    successful update (NFR-02).
+    """
     if cell_id is None:
         return None
     row = db.scalar(
@@ -307,11 +320,26 @@ def weather_on(db: DbSession, cell_id: str | None, date: dt.date) -> Weather | N
             WeatherDaily.cell_id == cell_id, WeatherDaily.date == date
         )
     )
+    stale = False
     if row is None or None in (row.maxt, row.mint, row.rain):
-        return None
+        row = db.scalar(
+            select(WeatherDaily)
+            .where(
+                WeatherDaily.cell_id == cell_id,
+                WeatherDaily.date < date,
+                WeatherDaily.maxt.is_not(None),
+                WeatherDaily.mint.is_not(None),
+                WeatherDaily.rain.is_not(None),
+            )
+            .order_by(WeatherDaily.date.desc())
+            .limit(1)
+        )
+        if row is None:
+            return None
+        stale = True
     return Weather(
         updated_at=row.fetched_at,
-        stale=False,
+        stale=stale,
         date=row.date,
         condition=None,
         temp_c=round((row.maxt + row.mint) / 2, 1),
@@ -376,12 +404,35 @@ def field_timeline_details(
     job, _ = shown_job(db, field, demo_date)
 
     days = timeline_days(job)
+    if days and field.cell_id is not None:
+        weather_rows = db.scalars(
+            select(WeatherDaily).where(
+                WeatherDaily.cell_id == field.cell_id,
+                WeatherDaily.date >= days[0].date,
+                WeatherDaily.date <= min(days[-1].date, demo_date),
+            )
+        )
+        weather_by_date = {row.date: row for row in weather_rows}
+        for day in days:
+            w = weather_by_date.get(day.date)
+            if w is not None:
+                if w.maxt is not None and w.mint is not None:
+                    day.temp_c = round((w.maxt + w.mint) / 2, 1)
+                day.rain_mm = w.rain
 
     return TimelineDetails(
         updated_at=job.finished_at,
         stale=is_stale(job, demo_date),
         as_of=demo_date,
         field_id=field_id,
-        units=UNITS,
+        units={
+            **UNITS,
+            "biomass_n": "g/m²",
+            "grain_n": "g/m²",
+            "sw_layers": "mm/mm",
+            "paw_layers": "mm",
+            "temp_c": "°C",
+            "rain_mm": "mm",
+        },
         days=days,
     )

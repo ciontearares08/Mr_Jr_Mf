@@ -131,7 +131,7 @@ export default function Help() {
               <TableRow>
               <TableCell className="font-medium">PAW (Plant Available Water)</TableCell>
               <TableCell>The amount of water currently stored in the root zone above the lower limit.</TableCell>
-              <TableCell>Measures real-time water availability to assess immediate drought stress.</TableCell>
+              <TableCell>APSIM-modelled estimate of root-zone water availability used to assess drought stress (not a direct sensor reading).</TableCell>
             </TableRow>
             </TableBody>
           </Table>

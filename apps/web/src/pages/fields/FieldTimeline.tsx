@@ -124,11 +124,21 @@ function StageRow({
           >
             {badge.label}
           </span>
+          <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+            {stage.basis === "simulated_observed" ? "Simulated" : "Predicted"}
+          </span>
           <span className="text-muted-foreground">
-            {formatShortDate(range.min)} – {formatShortDate(range.max)} (med{" "}
-            {formatShortDate(range.median)})
+            {range.min === range.max
+              ? formatShortDate(range.median)
+              : `${formatShortDate(range.min)} – ${formatShortDate(range.max)} (med ${formatShortDate(range.median)})`}
           </span>
         </div>
+
+        {stage.runs_total > 1 && (
+          <p className="text-[11px] text-muted-foreground">
+            Reached in {stage.runs_reached}/{stage.runs_total} ensemble runs
+          </p>
+        )}
 
         {stage.note && (
           <p className="text-xs text-muted-foreground">{stage.note}</p>
@@ -179,11 +189,18 @@ export default function FieldTimeline() {
         </div>
 
         {data && (
-          <div className="text-sm text-muted-foreground">
-            Demo date:{" "}
-            <span className="font-medium text-foreground">
-              {formatShortDate(data.as_of)} ({data.as_of})
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <span>
+              Demo date:{" "}
+              <span className="font-medium text-foreground">
+                {formatShortDate(data.as_of)} ({data.as_of})
+              </span>
             </span>
+            {data.stale && (
+              <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-xs font-medium text-amber-800 dark:text-amber-200">
+                Outdated
+              </span>
+            )}
           </div>
         )}
       </header>
@@ -211,12 +228,12 @@ export default function FieldTimeline() {
         </span>
       </div>
 
-      <ResultsPlaceholder result={result} what="timeline" />
+      <ResultsPlaceholder result={result} what="timeline" fieldId={id} />
 
       {result.status === "ready" && (
         <>
           <ReloadErrorNote message={result.reloadError} />
-          <PendingJobNote job={result.data.pending_job} />
+          <PendingJobNote job={result.data.pending_job} fieldId={id} />
         </>
       )}
 
