@@ -57,13 +57,13 @@ jobs:
           grep -E '^[A-Z_]+=' deploy/gcp/ci.env >> "$GITHUB_OUTPUT"
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
-      - uses: google-github-actions/auth@v2
+      - uses: google-github-actions/auth@v3
         if: steps.ci.outputs.ready == 'true'
         with:
           workload_identity_provider: ${{ steps.ci.outputs.WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ steps.ci.outputs.DEPLOY_SA }}
 
-      - uses: google-github-actions/setup-gcloud@v2
+      - uses: google-github-actions/setup-gcloud@v3
         if: steps.ci.outputs.ready == 'true'
         with:
           project_id: ${{ steps.ci.outputs.PROJECT_ID }}
