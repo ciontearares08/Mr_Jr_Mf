@@ -773,6 +773,10 @@ def preview_account_deletion(
     )
 
 
+# How new the session of a Google-only user must be to delete the account
+RECENT_LOGIN_FOR_DELETE = timedelta(minutes=10)
+
+
 @router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
 def delete_current_user(
     data: AccountDeleteRequest,
@@ -790,6 +794,14 @@ def delete_current_user(
                 detail="Enter your current password to delete your account",
             )
         check_current_password(user, data.current_password)
+    elif auth_session.created_at < datetime.now(UTC) - RECENT_LOGIN_FOR_DELETE:
+        # No password to ask for: the user proves it is them with a fresh
+        # Google login, so an open session on a shared computer is not enough.
+        # 403, not 401: a 401 would make the frontend think it was signed out.
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Log in with Google again to delete your account",
+        )
 
     # Delete fields where this user is the sole owner so no orphaned fields remain
     for field in sole_owned_fields_for(user.id, db, lock=True):

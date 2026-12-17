@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { pathAfterLogin } from "@/services/afterLogin";
+import { pathAfterLogin, takeReturnAfterGoogle } from "@/services/afterLogin";
 import { restoreSession } from "@/services/auth";
 
 // Wait before the second try of the refresh cookie
@@ -23,7 +23,8 @@ async function restoreAfterGoogle(): Promise<boolean> {
  * Where the API sends the browser after a Google sign-in worked
  * (/login/google). The API has set the refresh cookie, so this trades it for
  * an access token, like after a reload, and then goes where a password login
- * goes: the newest field, or /start when there is none.
+ * goes: the newest field, or /start when there is none. A page that asked for
+ * the login (returnAfterGoogle) comes first.
  *
  * No token comes in the URL: the cookie is the only thing that signs the tab
  * in, and JavaScript cannot read it.
@@ -43,7 +44,8 @@ export default function GoogleDone() {
         return;
       }
       try {
-        const path = await pathAfterLogin(undefined);
+        const path =
+          takeReturnAfterGoogle() ?? (await pathAfterLogin(undefined));
         if (!cancelled) navigate(path, { replace: true });
       } catch {
         if (!cancelled) {

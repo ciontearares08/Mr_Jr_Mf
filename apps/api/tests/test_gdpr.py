@@ -377,6 +377,30 @@ def test_delete_google_only_account_requires_no_password(
     assert db.get(User, user.id) is None
 
 
+def test_delete_google_only_account_needs_a_recent_login(
+    client: TestClient, db: Session
+) -> None:
+    email = f"google-{uuid.uuid4().hex[:8]}@example.com"
+    user = User(email=email, password_hash=None, email_verified_at=datetime.now(UTC))
+    db.add(user)
+    db.commit()
+    auth_session, _cookie = start_session(user.id, db)
+    auth_session.created_at = datetime.now(UTC) - timedelta(minutes=11)
+    db.commit()
+    from fastapi import Response
+
+    token = token_response(auth_session, Response()).access_token
+    headers = {"Authorization": f"Bearer {token}"}
+
+    refused = client.request(
+        "DELETE", "/auth/me", json={"confirm": True}, headers=headers
+    )
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"] == "Log in with Google again to delete your account"
+    db.expire_all()
+    assert db.get(User, user.id) is not None
+
+
 # --- Storage Limitation (Art. 5(1)(e)): retention cleanup ---
 
 

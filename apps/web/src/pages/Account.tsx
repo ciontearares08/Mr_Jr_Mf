@@ -37,7 +37,8 @@ import {
   type AccountField,
   type SoleOwnedField,
 } from "@/services/account";
-import { AuthError, logoutEverywhere } from "@/services/auth";
+import { returnAfterGoogle } from "@/services/afterLogin";
+import { AuthError, GOOGLE_LOGIN_URL, logoutEverywhere } from "@/services/auth";
 
 // Same limits as Password in apps/api/src/api/schemas/user.py
 const PASSWORD_MIN = 12;
@@ -709,6 +710,26 @@ function DeleteAccountCard({ hasPassword }: { hasPassword: boolean }) {
               <p className="text-sm text-destructive" role="alert">
                 {error}
               </p>
+            )}
+
+            {!hasPassword && (
+              <div className="space-y-2 text-sm">
+                <p className="text-muted-foreground">
+                  To delete an account that signs in with Google, you must log
+                  in with Google again first. After that, you have 10 minutes to
+                  delete the account.
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    returnAfterGoogle("/account");
+                    window.location.assign(GOOGLE_LOGIN_URL);
+                  }}
+                >
+                  Log in with Google again
+                </Button>
+              </div>
             )}
 
             {hasPassword && (
