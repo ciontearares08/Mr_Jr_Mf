@@ -507,6 +507,30 @@ def test_a_job_another_worker_holds_is_skipped(db: Session, field: Field) -> Non
         other_worker.rollback()
 
 
+def test_a_stuck_job_that_another_worker_holds_is_left_alone(
+    db: Session, field: Field
+) -> None:
+    job_id = queue_job(db, field.id, [SEASON], INPUTS)
+    [run] = runs_of(db, field)
+    now = dt.datetime.now(dt.UTC)
+    run.status = RunStatus.running
+    run.attempts = 1
+    run.started_at = now - dt.timedelta(minutes=16)
+    db.commit()
+
+    from api.db.session import engine
+
+    with engine.connect() as other_worker:
+        other_worker.begin()
+        other_worker.execute(
+            select(worker.func.pg_advisory_xact_lock(worker.job_lock_key(job_id)))
+        )
+        assert worker.requeue_stuck_runs(db, now) == 0
+        other_worker.rollback()
+
+    assert run.status == RunStatus.running
+
+
 def test_the_worker_loads_missing_weather_before_the_run(
     db: Session, field: Field, no_dmi: list[tuple]
 ) -> None:

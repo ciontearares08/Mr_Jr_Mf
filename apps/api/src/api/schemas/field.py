@@ -14,6 +14,20 @@ MAX_FIELD_AREA_HA = 10_000.0
 MAX_POLYGON_VERTICES = 1_000
 
 
+def clean_name(value: object) -> object:
+    """Strip the spaces around a field name, and refuse a name of only spaces.
+
+    A value that is not a string goes on unchanged, so pydantic gives its
+    normal type error.
+    """
+    if not isinstance(value, str):
+        return value
+    stripped = value.strip()
+    if not stripped:
+        raise ValueError("The name cannot be blank")
+    return stripped
+
+
 class SowingWindow(BaseModel):
     """Dates between which APSIM picks the sowing day."""
 
@@ -46,12 +60,7 @@ class FieldUpdate(BaseModel):
         # Leave the name out to keep it. A field always has a name.
         if value is None:
             raise ValueError("The name cannot be null")
-        if isinstance(value, str):
-            stripped = value.strip()
-            if not stripped:
-                raise ValueError("The name cannot be blank")
-            return stripped
-        return value
+        return clean_name(value)
 
     @model_validator(mode="after")
     def cannot_have_both_sowing_date_and_window(self) -> Self:
@@ -83,12 +92,7 @@ class FieldCreate(BaseModel):
     @field_validator("name", mode="before")
     @classmethod
     def name_is_not_blank(cls, value: object) -> object:
-        if isinstance(value, str):
-            stripped = value.strip()
-            if not stripped:
-                raise ValueError("The name cannot be blank")
-            return stripped
-        return value
+        return clean_name(value)
 
     @field_validator("geometry")
     @classmethod

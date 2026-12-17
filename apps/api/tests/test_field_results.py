@@ -21,6 +21,7 @@ from api.results import (
     RESULTS_VERSION,
     ROOT_ZONE_LAYERS,
     daily_series,
+    layer_ranges,
     newest_finished_job,
     range_on,
     stage_dates,
@@ -500,6 +501,42 @@ def test_overview_shows_the_stored_weather_of_the_demo_date(
     assert weather["condition"] is None
 
 
+def test_overview_falls_back_to_the_last_stored_weather_day(
+    client: TestClient, db: Session, field_id: int, owner: dict[str, str]
+) -> None:
+    add_run(db, field_id, uuid.uuid4())
+    cell_id = overview(client, field_id, owner)["field"]["cell_id"]
+    # Nothing on the demo date, so the card shows 10 March and says it is old
+    db.add(
+        WeatherDaily(
+            cell_id=cell_id,
+            date=dt.date(2026, 3, 10),
+            maxt=8.0,
+            mint=2.0,
+            rain=0.0,
+            radn=8.0,
+        )
+    )
+    # A later day without rain data is not complete, so it is skipped
+    db.add(
+        WeatherDaily(
+            cell_id=cell_id,
+            date=dt.date(2026, 3, 12),
+            maxt=7.0,
+            mint=1.0,
+            rain=None,
+            radn=8.0,
+        )
+    )
+    db.flush()
+
+    weather = overview(client, field_id, owner)["weather"]
+
+    assert weather["date"] == "2026-03-10"
+    assert weather["stale"] is True
+    assert weather["temp_c"] == 5.0
+
+
 def test_a_job_for_another_demo_date_is_stale(
     client: TestClient, db: Session, field_id: int, owner: dict[str, str]
 ) -> None:
@@ -644,6 +681,67 @@ def test_timeline_details_has_one_row_per_simulated_day(
     assert data["units"]["paw"] == "mm"
 
 
+def test_timeline_details_has_soil_layers_and_weather(
+    client: TestClient, db: Session, field_id: int, owner: dict[str, str]
+) -> None:
+    add_run(db, field_id, uuid.uuid4())
+    cell_id = overview(client, field_id, owner)["field"]["cell_id"]
+    db.add(
+        WeatherDaily(
+            cell_id=cell_id,
+            date=dt.date(2026, 3, 1),
+            maxt=9.0,
+            mint=1.0,
+            rain=2.5,
+            radn=8.0,
+        )
+    )
+    # After the demo date: the page must not show it as observed weather
+    db.add(
+        WeatherDaily(
+            cell_id=cell_id,
+            date=dt.date(2026, 4, 1),
+            maxt=15.0,
+            mint=5.0,
+            rain=1.0,
+            radn=8.0,
+        )
+    )
+    db.flush()
+
+    data = client.get(f"/fields/{field_id}/timeline/details", headers=owner).json()
+    by_date = {day["date"]: day for day in data["days"]}
+
+    first = by_date["2025-10-01"]
+    assert len(first["paw_layers"]) == 7
+    assert first["paw_layers"][0]["median"] == 15.0
+    assert first["sw_layers"][0]["median"] == 0.25
+    # add_run stores no nitrogen, so the series is null and not zero
+    assert first["biomass_n"] is None
+    assert by_date["2026-03-01"]["temp_c"] == 5.0
+    assert by_date["2026-03-01"]["rain_mm"] == 2.5
+    assert by_date["2026-04-01"]["temp_c"] is None
+    assert by_date["2026-03-02"]["temp_c"] is None
+    assert data["units"]["paw_layers"] == "mm"
+    assert data["units"]["temp_c"] == "°C"
+
+
+def test_layer_ranges_spans_the_runs_layer_by_layer() -> None:
+    ranges = layer_ranges([(1.0, 10.0), (3.0, 30.0), None])
+
+    assert ranges is not None
+    assert [(r.min, r.median, r.max) for r in ranges] == [
+        (1.0, 2.0, 3.0),
+        (10.0, 20.0, 30.0),
+    ]
+
+
+def test_layer_ranges_is_none_without_layers() -> None:
+    assert layer_ranges([None, None]) is None
+    # A layer that no run knows makes the whole series unknown
+    assert layer_ranges([(1.0, None)]) is None
+
+
 def test_a_job_from_an_older_sim_output_is_stale(
     client: TestClient, db: Session, field_id: int, owner: dict[str, str]
 ) -> None:
@@ -755,7 +853,8 @@ def test_the_409_says_why_the_last_run_failed(
         detail = response.json()["detail"]
         assert "no finished simulation" in detail
         assert "The last run failed: The sim service did not answer." in detail
-        assert f"POST /fields/{field_id}/jobs" in detail
+        assert "The owner can start it again." in detail
+        assert "POST" not in detail
 
 
 def test_the_409_says_when_the_newest_run_is_still_waiting(

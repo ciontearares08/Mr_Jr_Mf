@@ -32,6 +32,7 @@ from api.jobs.status import (
     newest_job_runs,
 )
 from api.results import (
+    DETAIL_UNITS,
     RESULTS_VERSION,
     UNITS,
     FinishedJob,
@@ -65,6 +66,7 @@ from api.schemas.timeline import (
     StageBasis,
     StageStatus,
     Timeline,
+    TimelineDay,
     TimelineDetails,
     TimelineStage,
 )
@@ -86,19 +88,17 @@ def finished_job_or_409(db: DbSession, field_id: int) -> FinishedJob:
 def no_results_yet(db: DbSession, field_id: int) -> str:
     """Say why the field has no results yet, and what to do about it.
 
-    A failed job is not retried by itself, so the message says why it failed
-    and how to start it again (POST /fields/{id}/jobs).
+    A failed job is not retried by itself, so the message says why it failed.
+    The web app shows the message as it is, so it names no API route. The owner
+    starts a new run with POST /fields/{id}/jobs.
     """
     runs = newest_job_runs(db, field_id)
     message = "This field has no finished simulation yet."
     if not runs:
-        return f"{message} Start one with POST /fields/{field_id}/jobs."
+        return f"{message} The owner can start one."
     if job_status(runs) == JobStatus.failed:
         reason = (job_error(runs) or "No reason was stored").rstrip(".")
-        return (
-            f"{message} The last run failed: {reason}. The owner can start it "
-            f"again with POST /fields/{field_id}/jobs."
-        )
+        return f"{message} The last run failed: {reason}. The owner can start it again."
     return f"{message} The newest run is {job_status(runs)}. Try again in a moment."
 
 
@@ -129,10 +129,7 @@ def shown_job(
     """
     runs = current_job_runs(db, field.id, current_inputs_hash(field, demo_date))
     if runs and job_status(runs) == JobStatus.done:
-        try:
-            return finished_job(db, runs[0].job_id), None
-        except LookupError:
-            pass
+        return finished_job(db, runs[0].job_id), None
     job = finished_job_or_409(db, field.id)
     if not runs:
         return job, None
@@ -404,35 +401,39 @@ def field_timeline_details(
     job, _ = shown_job(db, field, demo_date)
 
     days = timeline_days(job)
-    if days and field.cell_id is not None:
-        weather_rows = db.scalars(
-            select(WeatherDaily).where(
-                WeatherDaily.cell_id == field.cell_id,
-                WeatherDaily.date >= days[0].date,
-                WeatherDaily.date <= min(days[-1].date, demo_date),
-            )
-        )
-        weather_by_date = {row.date: row for row in weather_rows}
-        for day in days:
-            w = weather_by_date.get(day.date)
-            if w is not None:
-                if w.maxt is not None and w.mint is not None:
-                    day.temp_c = round((w.maxt + w.mint) / 2, 1)
-                day.rain_mm = w.rain
+    add_weather(db, days, field.cell_id, demo_date)
 
     return TimelineDetails(
         updated_at=job.finished_at,
         stale=is_stale(job, demo_date),
         as_of=demo_date,
         field_id=field_id,
-        units={
-            **UNITS,
-            "biomass_n": "g/m²",
-            "grain_n": "g/m²",
-            "sw_layers": "mm/mm",
-            "paw_layers": "mm",
-            "temp_c": "°C",
-            "rain_mm": "mm",
-        },
+        units=DETAIL_UNITS,
         days=days,
     )
+
+
+def add_weather(
+    db: DbSession, days: list[TimelineDay], cell_id: str | None, demo_date: dt.date
+) -> None:
+    """Fill in the DMI mean temperature and rain of each day up to the demo date.
+
+    Days after the demo date, and days that DMI has no row for, keep None.
+    """
+    if not days or cell_id is None:
+        return
+    rows = db.scalars(
+        select(WeatherDaily).where(
+            WeatherDaily.cell_id == cell_id,
+            WeatherDaily.date >= days[0].date,
+            WeatherDaily.date <= min(days[-1].date, demo_date),
+        )
+    )
+    weather_by_date = {row.date: row for row in rows}
+    for day in days:
+        weather = weather_by_date.get(day.date)
+        if weather is None:
+            continue
+        if weather.maxt is not None and weather.mint is not None:
+            day.temp_c = round((weather.maxt + weather.mint) / 2, 1)
+        day.rain_mm = weather.rain

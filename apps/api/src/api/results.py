@@ -51,6 +51,16 @@ TILLERING = "Tillering"
 RESULTS_VERSION = 3
 
 UNITS = {"lai": "m²/m²", "biomass": "g/m²", "grain_yield": "kg/ha", "paw": "mm"}
+# The units of every series on /timeline/details
+DETAIL_UNITS = {
+    **UNITS,
+    "biomass_n": "g/m²",
+    "grain_n": "g/m²",
+    "sw_layers": "mm/mm",
+    "paw_layers": "mm",
+    "temp_c": "°C",
+    "rain_mm": "mm",
+}
 
 
 @dataclass(frozen=True)
@@ -145,8 +155,6 @@ def finished_job(db: Session, job_id: uuid.UUID) -> FinishedJob:
             .order_by(SimulationRun.id)
         )
     )
-    if not all_runs:
-        raise LookupError(f"Job {job_id} has no runs")
     runs = done_runs(all_runs)
     days: dict[int, list[SimulationDaily]] = {run.id: [] for run in runs}
     for day in db.scalars(
@@ -316,6 +324,11 @@ def most_common(values: Sequence[str]) -> str:
     return Counter(values).most_common(1)[0][0]
 
 
+# Columns that hold a state of the soil, not an amount that grows from zero.
+# Before the first row of a run, these take the first day's value.
+STATE_COLUMNS = ("paw", "sw_layers", "paw_layers")
+
+
 class RunCursor:
     """Walk the days of one run in date order, for timeline_days.
 
@@ -343,7 +356,7 @@ class RunCursor:
         if not self.series:
             return None
         if self.passed == 0:
-            if column in ("paw", "sw_layers", "paw_layers"):
+            if column in STATE_COLUMNS:
                 return getattr(self.series[0], column)
             return 0.0
         return getattr(self.series[self.passed - 1], column)

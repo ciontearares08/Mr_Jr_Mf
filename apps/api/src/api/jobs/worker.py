@@ -238,6 +238,10 @@ def requeue_stuck_runs(db: Session, now: dt.datetime | None = None) -> int:
 
     A run is stuck when it is still running STUCK_AFTER after a worker took it,
     for example because the worker container stopped. Does not commit.
+
+    It takes the same job lock as take_job (see try_lock_job), so it changes
+    all stuck runs of a job together, and never a job that a worker is taking
+    at the same moment.
     """
     now = now or dt.datetime.now(dt.UTC)
     candidate_jobs = db.scalars(
@@ -250,8 +254,8 @@ def requeue_stuck_runs(db: Session, now: dt.datetime | None = None) -> int:
     ).all()
     total = 0
     for job_id in candidate_jobs:
-        if not db.scalar(select(func.pg_try_advisory_xact_lock(job_lock_key(job_id)))):
-            continue
+        if not try_lock_job(db, job_id):
+            continue  # a worker is taking this job right now
         stuck = db.scalars(
             select(SimulationRun)
             .where(
@@ -300,7 +304,7 @@ def take_job(db: Session) -> list[SimulationRun]:
         .limit(CANDIDATE_JOBS)
     ).all()
     for job_id in candidates:
-        if not db.scalar(select(func.pg_try_advisory_xact_lock(job_lock_key(job_id)))):
+        if not try_lock_job(db, job_id):
             continue  # another worker is taking this job
         runs = db.scalars(
             select(SimulationRun)
@@ -328,6 +332,15 @@ def take_job(db: Session) -> list[SimulationRun]:
 def ready_to_run() -> ColumnElement[bool]:
     """The condition for a queued run that does not wait for a retry."""
     return or_(SimulationRun.retry_at.is_(None), SimulationRun.retry_at <= func.now())
+
+
+def try_lock_job(db: Session, job_id: uuid.UUID) -> bool:
+    """Take the advisory lock of a job, if no other worker holds it.
+
+    The lock ends with the transaction. Returns False when another worker
+    holds it.
+    """
+    return bool(db.scalar(select(func.pg_try_advisory_xact_lock(job_lock_key(job_id)))))
 
 
 def job_lock_key(job_id: uuid.UUID) -> int:
