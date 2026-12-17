@@ -313,10 +313,20 @@ function FieldActionsView({ id }: { id: string | undefined }) {
                       id="action-type"
                       value={type}
                       onChange={(e) => setType(e.target.value as EventType)}
-                      className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                      className="h-8 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 text-base transition-colors outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 md:text-sm dark:bg-input/30"
                     >
-                      <option value="irrigation">Irrigation (mm)</option>
-                      <option value="fertiliser">Fertiliser (kg N/ha)</option>
+                      <option
+                        value="irrigation"
+                        className="bg-popover text-popover-foreground"
+                      >
+                        Irrigation (mm)
+                      </option>
+                      <option
+                        value="fertiliser"
+                        className="bg-popover text-popover-foreground"
+                      >
+                        Fertiliser (kg N/ha)
+                      </option>
                     </select>
                   </div>
 
