@@ -32,3 +32,32 @@ export async function pathAfterLogin(
 export function fromState(state: unknown): Location | undefined {
   return (state as { from?: Location } | null)?.from;
 }
+
+// Pages that may ask for a fresh Google login and then want the user back
+const RETURN_KEY = "returnAfterGoogle";
+const RETURN_PAGES = new Set(["/account"]);
+
+/**
+ * Remember a page to come back to after the next Google login, for example
+ * /account, where deleting a Google-only account needs a fresh login. Only
+ * pages in RETURN_PAGES count, so the stored value cannot send the user to
+ * another site.
+ */
+export function returnAfterGoogle(path: string): void {
+  try {
+    sessionStorage.setItem(RETURN_KEY, path);
+  } catch {
+    // No storage: the user lands on the usual page and opens /account again
+  }
+}
+
+/** The page from returnAfterGoogle, once, if it is allowed. */
+export function takeReturnAfterGoogle(): string | null {
+  try {
+    const path = sessionStorage.getItem(RETURN_KEY);
+    sessionStorage.removeItem(RETURN_KEY);
+    return path !== null && RETURN_PAGES.has(path) ? path : null;
+  } catch {
+    return null;
+  }
+}

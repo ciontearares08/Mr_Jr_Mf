@@ -59,6 +59,14 @@ if ! gcloud sql instances describe "${SQL_INSTANCE}" >/dev/null 2>&1; then
         --ssl-mode=ENCRYPTED_ONLY \
         --deletion-protection
 fi
+# Daily backups at 03:00 UTC, kept 7 days, stored only in the EU (the privacy
+# page says so). A patch and not a create flag, so a run on an instance that
+# exists also turns them on. Setting the same values again changes nothing.
+gcloud sql instances patch "${SQL_INSTANCE}" \
+    --backup-start-time=03:00 \
+    --retained-backups-count=7 \
+    --backup-location=eu \
+    --quiet
 if ! gcloud sql databases describe "${DB_NAME}" --instance="${SQL_INSTANCE}" >/dev/null 2>&1; then
     gcloud sql databases create "${DB_NAME}" --instance="${SQL_INSTANCE}"
 fi

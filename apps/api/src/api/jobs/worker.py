@@ -713,6 +713,20 @@ def work_safely(
         return None
 
 
+RETENTION_INTERVAL_SECONDS = 60 * 60
+
+
+def run_retention_safely(session_factory: Callable[[], Session]) -> None:
+    """Run GDPR retention cleanup in a fresh session. Errors are logged, never raised."""
+    from api.retention import purge_expired_data
+
+    try:
+        with session_factory() as db:
+            purge_expired_data(db)
+    except Exception:
+        logger.exception("Retention cleanup failed")
+
+
 def main() -> None:
     from api.db.session import session_local
 
@@ -720,7 +734,12 @@ def main() -> None:
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
     logger.info("Worker started, sim service at %s", SIM_URL)
+    last_retention = 0.0
     while True:
+        now = time.monotonic()
+        if now - last_retention >= RETENTION_INTERVAL_SECONDS:
+            run_retention_safely(session_local)
+            last_retention = now
         if work_safely(session_local) is None:
             time.sleep(POLL_SECONDS)
 

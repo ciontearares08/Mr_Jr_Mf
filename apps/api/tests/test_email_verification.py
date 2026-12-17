@@ -51,7 +51,7 @@ def register(client: TestClient, email: str) -> dict[str, str]:
 
 def link_in(email: dict[str, str]) -> str:
     return next(
-        line for line in email["text"].splitlines() if "/email-verified?" in line
+        line for line in email["text"].splitlines() if "/email-verified#" in line
     )
 
 
@@ -65,7 +65,7 @@ def confirm(client: TestClient, token: str) -> str:
 
 def open_link(client: TestClient, link: str) -> str:
     """Open the link from the email and choose Confirm."""
-    return confirm(client, parse_qs(urlsplit(link).query)["token"][0])
+    return confirm(client, parse_qs(urlsplit(link).fragment)["token"][0])
 
 
 def is_verified(client: TestClient, headers: dict[str, str]) -> bool:
@@ -83,7 +83,7 @@ def test_registering_sends_a_link_that_confirms_the_email(
     assert not is_verified(client, headers)
     assert [mail["to"] for mail in outbox] == [email]
     link = link_in(outbox[0])
-    assert link.startswith(f"{email_verification.APP_URL}/email-verified?token=")
+    assert link.startswith(f"{email_verification.APP_URL}/email-verified#token=")
 
     assert open_link(client, link) == "ok"
     assert is_verified(client, headers)
@@ -97,7 +97,7 @@ def test_opening_the_link_alone_does_not_confirm(
     # A mail scanner opens the link with a GET. The link goes to the web app,
     # and the API has no GET route that confirms.
     headers = register(client, new_email())
-    token = parse_qs(urlsplit(link_in(outbox[0])).query)["token"][0]
+    token = parse_qs(urlsplit(link_in(outbox[0])).fragment)["token"][0]
 
     opened = client.get(f"/auth/verify-email?token={token}")
 

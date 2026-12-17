@@ -360,10 +360,77 @@ export interface paths {
         get: operations["read_current_user_auth_me_get"];
         put?: never;
         post?: never;
+        /**
+         * Delete Current User
+         * @description Permanently delete the current user's account and sole-owned fields
+         *     (GDPR Art. 17 right to erasure).
+         */
+        delete: operations["delete_current_user_auth_me_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/me/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Current User Data
+         * @description Download a portable JSON copy of the user's personal data (GDPR Art. 15 & 20).
+         */
+        get: operations["export_current_user_data_auth_me_export_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/auth/me/deletion-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview Account Deletion
+         * @description List fields that will be permanently deleted if the user deletes their account.
+         */
+        get: operations["preview_account_deletion_auth_me_deletion_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change Email
+         * @description Send a link to the new address. The account moves to it when the user
+         *     opens the link and confirms (POST /auth/verify-email), and keeps its old
+         *     address until then (GDPR Art. 16 right to rectification).
+         */
+        patch: operations["change_email_auth_email_patch"];
         trace?: never;
     };
     "/auth/password": {
@@ -573,6 +640,28 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AccountDeleteRequest
+         * @description Delete the account and any sole-owned fields (GDPR Art. 17 erasure).
+         */
+        AccountDeleteRequest: {
+            /** Current Password */
+            current_password?: string | null;
+            /**
+             * Confirm
+             * @constant
+             */
+            confirm: true;
+        };
+        /**
+         * AccountDeletionPreview
+         * @description Fields where the current user is the only owner and that deleting the
+         *     account will also delete.
+         */
+        AccountDeletionPreview: {
+            /** Sole Owned Fields */
+            sole_owned_fields: components["schemas"]["SoleOwnedField"][];
+        };
         /** Alert */
         Alert: {
             /** Id */
@@ -701,10 +790,94 @@ export interface components {
              */
             demo_date: string;
         };
+        /**
+         * EmailChange
+         * @description Change the account's email address (GDPR Art. 16 rectification).
+         */
+        EmailChange: {
+            /** Email */
+            email: string;
+            /** Current Password */
+            current_password: string;
+        };
         /** EmailInput */
         EmailInput: {
             /** Email */
             email: string;
+        };
+        /** ExportedAllowedEmail */
+        ExportedAllowedEmail: {
+            /** Email */
+            email: string;
+            /** Role */
+            role: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Used At */
+            used_at: string | null;
+        };
+        /** ExportedField */
+        ExportedField: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /** Role */
+            role: string;
+            /**
+             * Joined At
+             * Format: date-time
+             */
+            joined_at: string;
+            /** Area Ha */
+            area_ha: number;
+            geometry: components["schemas"]["GeoJSONPolygon"];
+            /** Sowing Date */
+            sowing_date: string | null;
+            /** Sowing Window Start */
+            sowing_window_start: string | null;
+            /** Sowing Window End */
+            sowing_window_end: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Allowed Emails */
+            allowed_emails?: components["schemas"]["ExportedAllowedEmail"][] | null;
+        };
+        /** ExportedOAuthAccount */
+        ExportedOAuthAccount: {
+            /** Provider */
+            provider: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** ExportedSession */
+        ExportedSession: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Refreshed At */
+            refreshed_at: string | null;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
         };
         /** FieldCreate */
         FieldCreate: {
@@ -1185,6 +1358,13 @@ export interface components {
              */
             check?: null;
         };
+        /** SoleOwnedField */
+        SoleOwnedField: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+        };
         /**
          * Sowing
          * @description The sowing card.
@@ -1428,6 +1608,24 @@ export interface components {
             email: string;
             /** Password */
             password: string;
+        };
+        /**
+         * UserDataExport
+         * @description Portable copy of the user's personal data (GDPR Art. 15 & Art. 20).
+         */
+        UserDataExport: {
+            /**
+             * Exported At
+             * Format: date-time
+             */
+            exported_at: string;
+            user: components["schemas"]["UserRead"];
+            /** Oauth Accounts */
+            oauth_accounts: components["schemas"]["ExportedOAuthAccount"][];
+            /** Sessions */
+            sessions: components["schemas"]["ExportedSession"][];
+            /** Fields */
+            fields: components["schemas"]["ExportedField"][];
         };
         /** UserRead */
         UserRead: {
@@ -2181,6 +2379,110 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserRead"];
+                };
+            };
+        };
+    };
+    delete_current_user_auth_me_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountDeleteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_current_user_data_auth_me_export_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserDataExport"];
+                };
+            };
+        };
+    };
+    preview_account_deletion_auth_me_deletion_preview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountDeletionPreview"];
+                };
+            };
+        };
+    };
+    change_email_auth_email_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

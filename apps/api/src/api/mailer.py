@@ -79,7 +79,9 @@ def send_email(to: str, subject: str, text: str) -> bool:
             smtp.starttls(context=ssl.create_default_context(cafile=certifi.where()))
             smtp.login(SMTP_USERNAME, SMTP_PASSWORD)
             smtp.send_message(message)
-    except Exception:
-        logger.exception("Could not send the email %r", subject)
+    except Exception as exc:  # noqa: BLE001 - send_email must never raise
+        # Log the error type without the full traceback, which for
+        # SMTPRecipientsRefused would include the recipient's email address
+        logger.error("Could not send the email %r (%s)", subject, type(exc).__name__)
         return False
     return True
