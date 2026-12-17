@@ -37,7 +37,6 @@ import {
   type AccountField,
   type SoleOwnedField,
 } from "@/services/account";
-import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { AuthError, logoutEverywhere } from "@/services/auth";
 
 // Same limits as Password in apps/api/src/api/schemas/user.py
@@ -66,7 +65,6 @@ export default function Account() {
   const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
   // Changing it loads the page again (the Try again button)
   const [attempt, setAttempt] = useState(0);
-  const currentUser = useCurrentUser();
 
   useEffect(() => {
     let cancelled = false;
@@ -93,15 +91,6 @@ export default function Account() {
   function retry() {
     setLoaded({ status: "loading" });
     setAttempt((n) => n + 1);
-  }
-
-  function handleEmailUpdated(updated: AccountData) {
-    setLoaded((prev) =>
-      prev.status === "ready" ? { ...prev, account: updated } : prev,
-    );
-    if (currentUser.status === "signed_in") {
-      currentUser.reload();
-    }
   }
 
   return (
@@ -133,7 +122,6 @@ export default function Account() {
           <EmailCard
             currentEmail={loaded.account.email}
             hasPassword={loaded.account.has_password}
-            onUpdated={handleEmailUpdated}
           />
           <PasswordCard hasPassword={loaded.account.has_password} />
           <DataPrivacyCard />
@@ -425,11 +413,9 @@ function LogoutEverywhereCard() {
 function EmailCard({
   currentEmail,
   hasPassword,
-  onUpdated,
 }: {
   currentEmail: string;
   hasPassword: boolean;
-  onUpdated: (updated: AccountData) => void;
 }) {
   return (
     <Card>
@@ -437,8 +423,8 @@ function EmailCard({
         <CardTitle>Change email</CardTitle>
         {hasPassword ? (
           <CardDescription>
-            Update the email address on your account. We will send a new
-            confirmation link to the updated address.
+            We send a confirmation link to the new address. Your account keeps
+            its current address until you open the link and confirm.
           </CardDescription>
         ) : (
           <CardDescription>
@@ -456,34 +442,26 @@ function EmailCard({
       </CardHeader>
       {hasPassword && (
         <CardContent>
-          <ChangeEmailForm
-            currentEmail={currentEmail}
-            onUpdated={onUpdated}
-          />
+          <ChangeEmailForm currentEmail={currentEmail} />
         </CardContent>
       )}
     </Card>
   );
 }
 
-function ChangeEmailForm({
-  currentEmail,
-  onUpdated,
-}: {
-  currentEmail: string;
-  onUpdated: (updated: AccountData) => void;
-}) {
+function ChangeEmailForm({ currentEmail }: { currentEmail: string }) {
   const [newEmail, setNewEmail] = useState("");
   const [password, setPassword] = useState("");
   const [unlocked, setUnlocked] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
+  // The address the link went to, shown in the success note
+  const [sentTo, setSentTo] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
-    setDone(false);
+    setSentTo(null);
     if (!password) {
       setError("Enter your current password.");
       return;
@@ -494,14 +472,10 @@ function ChangeEmailForm({
     }
     setSaving(true);
     try {
-      const updated = await changeEmail({
-        email: newEmail,
-        current_password: password,
-      });
+      await changeEmail({ email: newEmail, current_password: password });
+      setSentTo(newEmail.trim());
       setNewEmail("");
       setPassword("");
-      setDone(true);
-      onUpdated(updated);
     } catch (err) {
       setError(
         err instanceof AuthError
@@ -521,10 +495,10 @@ function ChangeEmailForm({
             {error}
           </p>
         )}
-        {done && (
+        {sentTo && (
           <p className="text-sm text-primary" role="status">
-            Your email address was updated. Check your new inbox for the
-            confirmation link.
+            We sent a confirmation link to {sentTo}. Your email address changes
+            when you open the link and choose Confirm.
           </p>
         )}
         <Field>
@@ -775,7 +749,9 @@ function DeleteAccountCard({ hasPassword }: { hasPassword: boolean }) {
                 variant="destructive"
                 disabled={deleting || loadingPreview}
               >
-                {deleting ? "Deleting account..." : "Permanently delete account"}
+                {deleting
+                  ? "Deleting account..."
+                  : "Permanently delete account"}
               </Button>
               <Button
                 type="button"

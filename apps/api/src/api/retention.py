@@ -52,9 +52,8 @@ def purge_expired_data(db: Session, now: datetime | None = None) -> RetentionSum
     now = now or datetime.now(UTC)
 
     unverified_cutoff = now - UNVERIFIED_ACCOUNT_RETENTION
-    # Extra safety guard: only delete unverified accounts that have no field
-    # memberships (for example a user who changed their email and has not yet
-    # confirmed the new address must NOT be deleted).
+    # Extra safety guard: an unconfirmed account cannot create or join fields,
+    # but never delete one that is a member anyway, so no field loses its owner.
     has_membership = select(FieldMember.user_id).where(FieldMember.user_id == User.id)
     unverified_result = db.execute(
         delete(User).where(

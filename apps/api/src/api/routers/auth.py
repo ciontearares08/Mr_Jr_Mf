@@ -472,14 +472,12 @@ def abandoned_account(email: str, db: Session) -> User | None:
     so two registrations at the same moment cannot both take it over.
     """
     cutoff = datetime.now(UTC) - email_verification.TOKEN_LIFETIME
-    has_fields = select(FieldMember.user_id).where(FieldMember.user_id == User.id)
     return db.scalar(
         select(User)
         .where(
             User.email == email,
             User.email_verified_at.is_(None),
             User.created_at < cutoff,
-            ~has_fields.exists(),
         )
         .with_for_update()
     )
@@ -807,12 +805,13 @@ def delete_current_user(
     clear_refresh_cookie(response)
 
 
-@router.patch("/email", response_model=UserRead)
+@router.patch("/email", status_code=status.HTTP_202_ACCEPTED)
 def change_email(
     data: EmailChange, auth_session: CurrentSession, db: DbSession
-) -> UserRead:
-    """Update the account's email address and send a new confirmation link
-    (GDPR Art. 16 right to rectification)."""
+) -> None:
+    """Send a link to the new address. The account moves to it when the user
+    opens the link and confirms (POST /auth/verify-email), and keeps its old
+    address until then (GDPR Art. 16 right to rectification)."""
     user = auth_session.user
     check_current_password(user, data.current_password)
 
@@ -822,21 +821,20 @@ def change_email(
             detail="New email must be different from the current email",
         )
 
+    # A confirmed account, or one that was registered less than 24 hours ago,
+    # holds the address. An older unconfirmed one is taken over on confirm.
+    holder = db.scalar(select(User).where(User.email == data.email))
+    cutoff = datetime.now(UTC) - email_verification.TOKEN_LIFETIME
+    if holder is not None and (
+        holder.email_verified_at is not None or holder.created_at >= cutoff
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Email already registered",
+        )
+
     check(VERIFY_EMAILS_PER_USER.acquire(str(user.id)))
-
-    # If someone registered this address >24h ago and never confirmed it,
-    # free it up just like registration does.
-    abandoned = abandoned_account(data.email, db)
-    if abandoned is not None and abandoned.id != user.id:
-        db.delete(abandoned)
-        db.flush()
-
-    user.email = data.email
-    user.email_verified_at = None
-    commit_unique_email(db)
-    db.refresh(user)
-    email_verification.send_verification_email(user)
-    return UserRead.model_validate(user)
+    email_verification.send_email_change_email(user, data.email)
 
 
 @router.patch("/password", status_code=status.HTTP_204_NO_CONTENT)

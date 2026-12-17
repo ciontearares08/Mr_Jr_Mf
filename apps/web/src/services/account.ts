@@ -50,17 +50,17 @@ export async function changePassword(body: PasswordChange): Promise<void> {
   );
 }
 
-/* PATCH /auth/email (GDPR Art. 16 rectification). Resets email_verified and
-  sends a confirmation link to the new address. */
-export async function changeEmail(body: EmailChange): Promise<Account> {
-  const response = await ok(
+/* PATCH /auth/email (GDPR Art. 16 rectification). Sends a confirmation link
+  to the new address. The account keeps its old address until the user opens
+  the link and confirms. */
+export async function changeEmail(body: EmailChange): Promise<void> {
+  await ok(
     await apiFetch("/auth/email", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),
   );
-  return response.json() as Promise<Account>;
 }
 
 /* GET /auth/me/export (GDPR Art. 15 & 20 access & data portability). */

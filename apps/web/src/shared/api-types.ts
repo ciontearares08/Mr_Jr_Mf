@@ -426,8 +426,9 @@ export interface paths {
         head?: never;
         /**
          * Change Email
-         * @description Update the account's email address and send a new confirmation link
-         *     (GDPR Art. 16 right to rectification).
+         * @description Send a link to the new address. The account moves to it when the user
+         *     opens the link and confirms (POST /auth/verify-email), and keeps its old
+         *     address until then (GDPR Art. 16 right to rectification).
          */
         patch: operations["change_email_auth_email_patch"];
         trace?: never;
@@ -2467,12 +2468,12 @@ export interface operations {
         };
         responses: {
             /** @description Successful Response */
-            200: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["UserRead"];
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

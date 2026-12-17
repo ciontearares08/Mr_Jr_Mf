@@ -5,6 +5,7 @@ import datetime as dt
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi.testclient import TestClient
 from geoalchemy2.shape import from_shape
@@ -119,13 +120,11 @@ def test_export_includes_profile_oauth_sessions_and_fields(
 # --- Right to Rectification (Art. 16): PATCH /auth/email ---
 
 
-def test_change_email_updates_address_resets_verification_and_sends_email(
-    client: TestClient,
-    db: Session,
-    sign_up: SignUp,
-    monkeypatch,
-) -> None:
-    sent: list[dict[str, str]] = []
+Outbox = list[dict[str, str]]
+
+
+def capture_emails(monkeypatch) -> Outbox:
+    sent: Outbox = []
     monkeypatch.setattr(
         email_verification,
         "send_email",
@@ -133,24 +132,124 @@ def test_change_email_updates_address_resets_verification_and_sends_email(
             sent.append({"to": to, "subject": subject, "text": text}) or True
         ),
     )
+    return sent
 
+
+def token_in(mail: dict[str, str]) -> str:
+    link = next(
+        line for line in mail["text"].splitlines() if "/email-verified#" in line
+    )
+    return parse_qs(urlsplit(link).fragment)["token"][0]
+
+
+def confirm(client: TestClient, token: str) -> str:
+    response = client.post("/auth/verify-email", json={"token": token})
+    assert response.status_code == 200, response.text
+    return response.json()["result"]
+
+
+def account(client: TestClient, headers: dict[str, str]) -> dict:
+    response = client.get("/auth/me", headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def new_address() -> str:
+    return f"updated-{uuid.uuid4().hex[:8]}@example.com"
+
+
+def test_change_email_keeps_the_old_address_until_the_new_one_is_confirmed(
+    client: TestClient, db: Session, sign_up: SignUp, monkeypatch
+) -> None:
+    sent = capture_emails(monkeypatch)
     old_email, headers = sign_up(password=PASSWORD)
     sent.clear()
-    new_email = f"updated-{uuid.uuid4().hex[:8]}@example.com"
+    new_email = new_address()
 
     response = client.patch(
         "/auth/email",
         json={"email": new_email, "current_password": PASSWORD},
         headers=headers,
     )
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["email"] == new_email
-    assert body["email_verified"] is False
+    assert response.status_code == 202, response.text
     assert [m["to"] for m in sent] == [new_email]
+    # Nothing changes before the link is used: a typo cannot lock the user out
+    assert account(client, headers)["email"] == old_email
+    assert account(client, headers)["email_verified"] is True
 
-    # Old email no longer exists
+    assert confirm(client, token_in(sent[0])) == "ok"
+    me = account(client, headers)
+    assert me["email"] == new_email
+    assert me["email_verified"] is True
     assert db.scalar(select(User).where(User.email == old_email)) is None
+    # Opening the same link again changes nothing
+    assert confirm(client, token_in(sent[0])) == "ok"
+
+
+def test_an_older_change_link_stops_working_after_another_change(
+    client: TestClient, sign_up: SignUp, monkeypatch
+) -> None:
+    sent = capture_emails(monkeypatch)
+    _, headers = sign_up(password=PASSWORD)
+    sent.clear()
+    first, second = new_address(), new_address()
+    for email in (first, second):
+        client.patch(
+            "/auth/email",
+            json={"email": email, "current_password": PASSWORD},
+            headers=headers,
+        )
+
+    assert confirm(client, token_in(sent[1])) == "ok"
+    assert confirm(client, token_in(sent[0])) == "invalid"
+    assert account(client, headers)["email"] == second
+
+
+def test_change_email_rejects_an_address_of_a_confirmed_account(
+    client: TestClient, sign_up: SignUp, monkeypatch
+) -> None:
+    sent = capture_emails(monkeypatch)
+    taken_email, _ = sign_up()
+    _, headers = sign_up(password=PASSWORD)
+    sent.clear()
+
+    response = client.patch(
+        "/auth/email",
+        json={"email": taken_email, "current_password": PASSWORD},
+        headers=headers,
+    )
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Email already registered"
+    assert sent == []
+
+
+def test_confirming_a_change_takes_the_address_from_an_abandoned_account(
+    client: TestClient, db: Session, sign_up: SignUp, monkeypatch
+) -> None:
+    sent = capture_emails(monkeypatch)
+    _, headers = sign_up(password=PASSWORD)
+    squatted = new_address()
+    squatter = User(
+        email=squatted,
+        password_hash=hash_password(PASSWORD),
+        created_at=datetime.now(UTC) - timedelta(days=2),
+    )
+    db.add(squatter)
+    db.commit()
+    squatter_id = squatter.id
+    sent.clear()
+
+    response = client.patch(
+        "/auth/email",
+        json={"email": squatted, "current_password": PASSWORD},
+        headers=headers,
+    )
+    assert response.status_code == 202, response.text
+    assert confirm(client, token_in(sent[0])) == "ok"
+
+    db.expire_all()
+    assert db.get(User, squatter_id) is None
+    assert account(client, headers)["email"] == squatted
 
 
 def test_change_email_rejects_wrong_password_and_same_email(
@@ -171,33 +270,6 @@ def test_change_email_rejects_wrong_password_and_same_email(
         headers=headers,
     )
     assert same.status_code == 400
-
-
-def test_unverified_user_with_fields_cannot_be_taken_over_by_new_registration(
-    client: TestClient, db: Session, sign_up: SignUp
-) -> None:
-    email, headers = sign_up(password=PASSWORD)
-    user = user_by_email(db, email)
-    make_field(db, "Protected field", user)
-    # Simulate an old account whose email was just changed and is now unverified
-    user.created_at = datetime.now(UTC) - timedelta(days=10)
-    db.commit()
-
-    new_email = f"typo-{uuid.uuid4().hex[:8]}@example.com"
-    res = client.patch(
-        "/auth/email",
-        json={"email": new_email, "current_password": PASSWORD},
-        headers=headers,
-    )
-    assert res.status_code == 200
-
-    # Another person trying to register new_email must NOT take over the account
-    takeover = client.post(
-        "/auth/register",
-        json={"email": new_email, "password": "attacker password 123"},
-    )
-    assert takeover.status_code == 400
-    assert takeover.json()["detail"] == "Email already registered"
 
 
 # --- Right to Erasure (Art. 17): deletion preview & DELETE /auth/me ---

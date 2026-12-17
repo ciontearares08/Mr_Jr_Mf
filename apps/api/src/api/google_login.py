@@ -24,7 +24,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from api.db.models.auth_session import AuthSession
-from api.db.models.field_member import FieldMember
 from api.db.models.oauth_account import OAuthAccount
 from api.db.models.user import User
 from api.schemas.user import normalize_email
@@ -138,15 +137,6 @@ def user_for_google(claims: Mapping[str, Any], db: Session) -> User:
         user = User(email=email, password_hash=None, email_verified_at=now)
         db.add(user)
     elif user.email_verified_at is None:
-        # Never hand over an account that already belongs to fields (e.g. a
-        # user who changed their email to a typo and has not confirmed yet).
-        has_fields = db.scalar(
-            select(FieldMember.field_id).where(FieldMember.user_id == user.id).limit(1)
-        )
-        if has_fields is not None:
-            raise GoogleLoginError(
-                "Cannot link Google to an unverified account with fields"
-            )
         # Someone registered this address with a password but never confirmed
         # it (S9-04). The Google user owns the address, so it may be someone
         # else's account made in their name. Take the account away from
