@@ -18,6 +18,7 @@ import Privacy from "./pages/Privacy";
 import Terms from "./pages/Terms";
 import EmptyStart from "./pages/EmptyStart";
 import Account from "./pages/Account";
+import Admin from "./pages/Admin";
 import { Spinner } from "@/components/ui/spinner";
 import FieldMap from "./components/map/FieldMap";
 import RequireAuth from "./components/RequireAuth";
@@ -96,6 +97,7 @@ export default function App() {
             >
               <Route path="/start" element={<EmptyStart />} />
               <Route path="/account" element={<Account />} />
+              <Route path="/admin" element={<Admin />} />
               <Route path="/fields" element={<FieldList />} />
               <Route path="/fields/join" element={<JoinField />} />
               <Route path="/fields/new" element={<NewField />} />

@@ -86,6 +86,18 @@ export default function Navbar() {
               My Fields
             </Link>
           )}
+          {/* The admin page, for the presenter only */}
+          {user.status === "signed_in" && user.isPresenter === true && (
+            <Link
+              to="/admin"
+              className={cn(
+                buttonVariants({ variant: "ghost" }),
+                fieldId !== null && "hidden md:inline-flex",
+              )}
+            >
+              Admin
+            </Link>
+          )}
           {/* Field Map is hidden for now, the /fieldmap route still works
           {fieldId === null && (
             <Link

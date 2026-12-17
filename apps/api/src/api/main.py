@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
 from api import google_login
+from api.routers.admin import router as admin_router
 from api.routers.auth import REFRESH_COOKIE_PATH, REFRESH_COOKIE_SECURE
 from api.routers.auth import router as auth_router
 from api.routers.events import router as events_router
@@ -74,6 +75,7 @@ app.add_middleware(
 )
 
 app.include_router(health_router)
+app.include_router(admin_router)
 # Before fields_router, so /fields/join is not read as a field ID
 app.include_router(join_router)
 app.include_router(fields_router)
