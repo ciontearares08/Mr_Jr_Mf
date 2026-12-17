@@ -124,6 +124,11 @@ def to_utm(polygon: Polygon) -> Polygon:
     return shapely.transform(polygon, _TO_UTM.transform, interleaved=False)
 
 
+# The largest pixel grid that field_pixels builds: 250,000 pixels of 20 m are
+# a box of 10 x 10 km
+MAX_GRID_PIXELS = 250_000
+
+
 def field_pixels(polygon_utm: Polygon) -> int:
     """How many 20 m pixels of the field's bounding box have their center in
     the field, as the Statistical API counts them. At least 1.
@@ -134,6 +139,10 @@ def field_pixels(polygon_utm: Polygon) -> int:
     min_x, min_y, max_x, max_y = polygon_utm.bounds
     columns = math.ceil((max_x - min_x) / RESOLUTION_M)
     rows = math.ceil((max_y - min_y) / RESOLUTION_M)
+    # A very large box would need too much memory for the pixel grid, so count
+    # by area instead. The edge pixels do not matter on a field that large.
+    if columns * rows > MAX_GRID_PIXELS:
+        return max(1, round(polygon_utm.area / (RESOLUTION_M**2)))
     xs = [min_x + (i + 0.5) * RESOLUTION_M for i in range(columns)] * rows
     ys = [max_y - (j + 0.5) * RESOLUTION_M for j in range(rows) for _ in range(columns)]
     return max(1, int(contains_xy(polygon_utm, xs, ys).sum()))

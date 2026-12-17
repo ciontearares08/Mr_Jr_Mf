@@ -49,6 +49,7 @@ export default function Navbar() {
             fieldId === null ? "gap-3" : "gap-2 sm:gap-3",
           )}
         >
+          {/* The landing page sends a signed-in user on, like a login */}
           <Link
             to="/"
             className="inline-flex shrink-0 items-center gap-2 text-lg font-bold whitespace-nowrap text-primary"
@@ -105,11 +106,6 @@ export default function Navbar() {
           >
             Help
           </Link>
-          {fieldId === null && (
-            <Link to="/start" className={buttonVariants({ variant: "ghost" })}>
-              Start Page
-            </Link>
-          )}
 
           {/* Nothing while a reload checks the refresh cookie, so "Login" does
               not flash for a user who is still logged in */}

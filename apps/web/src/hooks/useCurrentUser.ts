@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+} from "react";
 
 import {
   apiFetch,
@@ -46,7 +52,10 @@ function tokenOf(state: AuthState): string | null {
  */
 const RELOAD_EVENT = "current-user-reload";
 
-export function useCurrentUser(): CurrentUser {
+// Filled by CurrentUserProvider, which runs useCurrentUserState once for the app
+export const CurrentUserContext = createContext<CurrentUser | null>(null);
+
+export function useCurrentUserState(): CurrentUser {
   const [token, setToken] = useState(() => tokenOf(getAuthState()));
   const [checking, setChecking] = useState(token === null);
   const [me, setMe] = useState<UserRead | null>(null);
@@ -130,4 +139,12 @@ export function useCurrentUser(): CurrentUser {
     isPresenter: me?.is_presenter ?? null,
     reload,
   };
+}
+
+export function useCurrentUser(): CurrentUser {
+  const user = useContext(CurrentUserContext);
+  if (user === null) {
+    throw new Error("useCurrentUser must be used inside CurrentUserProvider");
+  }
+  return user;
 }

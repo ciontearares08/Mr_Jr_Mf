@@ -1,12 +1,13 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Navigate, useLocation } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 
+import RedirectAfterLogin from "@/components/RedirectAfterLogin";
 import { Spinner } from "@/components/ui/spinner";
 import { fromState } from "@/services/afterLogin";
 import { getAuthState, restoreSession } from "@/services/auth";
 
 // /login and /signup are for signed-out users. A signed-in user who opens them
-// goes back to the page RequireAuth stored, else to the start page. Logging in
+// goes where a login would send them (see RedirectAfterLogin). Logging in
 // again from here would switch the account without a log out.
 //
 // This decides once, when the page opens. It does not follow later logins:
@@ -37,10 +38,7 @@ export default function GuestOnly({ children }: { children: ReactNode }) {
     );
   }
   if (signedIn) {
-    const from = fromState(location.state);
-    return (
-      <Navigate to={from ? `${from.pathname}${from.search}` : "/"} replace />
-    );
+    return <RedirectAfterLogin from={fromState(location.state)} />;
   }
   return <>{children}</>;
 }

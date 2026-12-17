@@ -166,6 +166,25 @@ def test_a_cloudy_date_is_stored_but_not_shown(
     assert checked(db, field_id) == (SOWING_DATE, DEMO_DATE)
 
 
+def test_updated_at_counts_a_check_that_found_only_clouds(
+    client: TestClient, field_id: int, owner: dict[str, str], download: FakeDownload
+) -> None:
+    download.days = [cloudy(dt.date(2026, 3, 12))]
+
+    body = satellite(client, field_id, owner)
+
+    assert body["observations"] == []
+    assert body["updated_at"] is not None
+
+
+def test_updated_at_is_null_before_the_first_download(
+    client: TestClient, field_id: int, owner: dict[str, str], download: FakeDownload
+) -> None:
+    download.days = []
+
+    assert satellite(client, field_id, owner)["updated_at"] is None
+
+
 def test_a_day_is_never_asked_for_twice(
     client: TestClient,
     db: Session,

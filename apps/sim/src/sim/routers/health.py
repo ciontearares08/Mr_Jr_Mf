@@ -1,3 +1,4 @@
+import logging
 import subprocess
 
 from fastapi import APIRouter
@@ -5,6 +6,7 @@ from fastapi.responses import JSONResponse
 
 from sim.apsim import apsim_models_path
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/sim")
 
 
@@ -31,10 +33,11 @@ def apsim_version() -> str:
 def health_check():
     try:
         version = apsim_version()
-    except (OSError, subprocess.SubprocessError) as e:
+    except (OSError, subprocess.SubprocessError):
+        logger.exception("APSIM health check failed")
         return JSONResponse(
             status_code=503,
-            content={"status": "error", "apsim_version": f"unknown (Error: {e})"},
+            content={"status": "error", "apsim_version": "unknown"},
         )
 
     return {"status": "ok", "apsim_version": version}

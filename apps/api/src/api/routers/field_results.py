@@ -32,6 +32,7 @@ from api.jobs.status import (
     newest_job_runs,
 )
 from api.results import (
+    DETAIL_UNITS,
     RESULTS_VERSION,
     UNITS,
     FinishedJob,
@@ -65,6 +66,7 @@ from api.schemas.timeline import (
     StageBasis,
     StageStatus,
     Timeline,
+    TimelineDay,
     TimelineDetails,
     TimelineStage,
 )
@@ -86,19 +88,17 @@ def finished_job_or_409(db: DbSession, field_id: int) -> FinishedJob:
 def no_results_yet(db: DbSession, field_id: int) -> str:
     """Say why the field has no results yet, and what to do about it.
 
-    A failed job is not retried by itself, so the message says why it failed
-    and how to start it again (POST /fields/{id}/jobs).
+    A failed job is not retried by itself, so the message says why it failed.
+    The web app shows the message as it is, so it names no API route. The owner
+    starts a new run with POST /fields/{id}/jobs.
     """
     runs = newest_job_runs(db, field_id)
     message = "This field has no finished simulation yet."
     if not runs:
-        return f"{message} Start one with POST /fields/{field_id}/jobs."
+        return f"{message} The owner can start one."
     if job_status(runs) == JobStatus.failed:
         reason = (job_error(runs) or "No reason was stored").rstrip(".")
-        return (
-            f"{message} The last run failed: {reason}. The owner can start it "
-            f"again with POST /fields/{field_id}/jobs."
-        )
+        return f"{message} The last run failed: {reason}. The owner can start it again."
     return f"{message} The newest run is {job_status(runs)}. Try again in a moment."
 
 
@@ -164,6 +164,11 @@ class StageStarts:
         Before sowing, the crop is in no stage yet, so this returns the first
         stage (Sowing) with its date in the future.
         """
+        if not self.stages:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "Simulation results have no recorded growth stages.",
+            )
         current = self.stages[0]
         for stage, dates in self.stages:
             if date_range(dates).median <= demo_date:
@@ -298,8 +303,18 @@ def sowing(field: Field, job: FinishedJob, demo_date: dt.date) -> Sowing:
     )
 
 
+# How far back the weather card looks for a day when the demo date has none
+WEATHER_FALLBACK_DAYS = dt.timedelta(days=7)
+
+
 def weather_on(db: DbSession, cell_id: str | None, date: dt.date) -> Weather | None:
-    """The weather card: DMI's stored day for the field's cell."""
+    """The weather card: DMI's stored day for the field's cell.
+
+    When data for `date` is missing, falls back to the latest stored complete
+    day in the WEATHER_FALLBACK_DAYS before it, and marks it stale, so the
+    card can show the last successful update (NFR-02). Older weather says
+    nothing about today, so then there is no card.
+    """
     if cell_id is None:
         return None
     row = db.scalar(
@@ -307,11 +322,27 @@ def weather_on(db: DbSession, cell_id: str | None, date: dt.date) -> Weather | N
             WeatherDaily.cell_id == cell_id, WeatherDaily.date == date
         )
     )
+    stale = False
     if row is None or None in (row.maxt, row.mint, row.rain):
-        return None
+        row = db.scalar(
+            select(WeatherDaily)
+            .where(
+                WeatherDaily.cell_id == cell_id,
+                WeatherDaily.date < date,
+                WeatherDaily.date >= date - WEATHER_FALLBACK_DAYS,
+                WeatherDaily.maxt.is_not(None),
+                WeatherDaily.mint.is_not(None),
+                WeatherDaily.rain.is_not(None),
+            )
+            .order_by(WeatherDaily.date.desc())
+            .limit(1)
+        )
+        if row is None:
+            return None
+        stale = True
     return Weather(
         updated_at=row.fetched_at,
-        stale=False,
+        stale=stale,
         date=row.date,
         condition=None,
         temp_c=round((row.maxt + row.mint) / 2, 1),
@@ -376,12 +407,39 @@ def field_timeline_details(
     job, _ = shown_job(db, field, demo_date)
 
     days = timeline_days(job)
+    add_weather(db, days, field.cell_id, demo_date)
 
     return TimelineDetails(
         updated_at=job.finished_at,
         stale=is_stale(job, demo_date),
         as_of=demo_date,
         field_id=field_id,
-        units=UNITS,
+        units=DETAIL_UNITS,
         days=days,
     )
+
+
+def add_weather(
+    db: DbSession, days: list[TimelineDay], cell_id: str | None, demo_date: dt.date
+) -> None:
+    """Fill in the DMI mean temperature and rain of each day up to the demo date.
+
+    Days after the demo date, and days that DMI has no row for, keep None.
+    """
+    if not days or cell_id is None:
+        return
+    rows = db.scalars(
+        select(WeatherDaily).where(
+            WeatherDaily.cell_id == cell_id,
+            WeatherDaily.date >= days[0].date,
+            WeatherDaily.date <= min(days[-1].date, demo_date),
+        )
+    )
+    weather_by_date = {row.date: row for row in rows}
+    for day in days:
+        weather = weather_by_date.get(day.date)
+        if weather is None:
+            continue
+        if weather.maxt is not None and weather.mint is not None:
+            day.temp_c = round((weather.maxt + weather.mint) / 2, 1)
+        day.rain_mm = weather.rain

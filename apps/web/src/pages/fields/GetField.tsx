@@ -1,5 +1,6 @@
 import { useParams } from "react-router-dom";
 import { useFieldResults } from "@/hooks/useFieldResults";
+import { useFieldRoute } from "@/hooks/useFieldRoute";
 import { getOverviewPage } from "@/services/fieldData";
 import CurrentStageCard from "@/components/overview/CurrentStageCard";
 import UpcomingStagesCard from "@/components/overview/UpcomingStagesCard";
@@ -8,6 +9,9 @@ import RatingsCard from "@/components/overview/RatingsCard";
 import AlertList from "@/components/overview/AlertList";
 import SeasonCharts from "@/components/overview/SeasonCharts";
 import SatelliteCard from "@/components/overview/SatelliteCard";
+import WeatherCard from "@/components/overview/WeatherCard";
+import StaleBadge from "@/components/StaleBadge";
+import { formatMoment } from "@/lib/format";
 import {
   PendingJobNote,
   ReloadErrorNote,
@@ -24,6 +28,7 @@ function formatDate(date: string): string {
 
 export default function GetField() {
   const { id } = useParams();
+  const validFieldId = useFieldRoute();
   const result = useFieldResults(id, getOverviewPage);
   const ready = result.status === "ready" ? result : null;
 
@@ -42,7 +47,9 @@ export default function GetField() {
           )}
 
           <p className="mt-2 text-sm text-muted-foreground">
-            As of {formatDate(ready.data.overview.as_of)}
+            As of {formatDate(ready.data.overview.as_of)} · Last simulated{" "}
+            {formatMoment(ready.data.overview.stage.updated_at)}{" "}
+            {ready.data.overview.stage.stale && <StaleBadge />}
           </p>
         </div>
       ) : (
@@ -53,7 +60,10 @@ export default function GetField() {
         <>
           <ReloadErrorNote message={ready.reloadError} />
 
-          <PendingJobNote job={ready.data.overview.pending_job} />
+          <PendingJobNote
+            job={ready.data.overview.pending_job}
+            fieldId={id}
+          />
 
           <AlertList alerts={ready.data.overview.alerts.items} />
 
@@ -63,21 +73,37 @@ export default function GetField() {
               currentSince={ready.data.overview.stage.current_since}
             />
 
-            <UpcomingStagesCard upcoming={ready.data.overview.stage.upcoming} />
+            {/* key: on another field the card starts again at the first
+              upcoming stage, not at the stage the user paged to before */}
+            <UpcomingStagesCard
+              key={id}
+              upcoming={ready.data.overview.stage.upcoming}
+            />
 
             <YieldCard metric={ready.data.overview.metrics.predicted_yield} />
 
             <RatingsCard metrics={ready.data.overview.metrics} />
           </div>
+
+          <WeatherCard
+            weather={ready.data.overview.weather}
+            asOf={ready.data.overview.as_of}
+          />
         </>
       ) : (
-        <ResultsPlaceholder result={result} what="field overview" />
+        <ResultsPlaceholder
+          result={result}
+          what="field overview"
+          fieldId={id}
+        />
       )}
 
       {/* Satellite data does not need a finished run, so the card also shows
         while the field has no results yet (409). It loads on its own, the
         first download can take a few seconds. */}
-      {result.status !== "error" && <SatelliteCard fieldId={id} />}
+      {validFieldId !== null && result.status !== "error" && (
+        <SatelliteCard fieldId={id} />
+      )}
 
       {ready && <SeasonCharts details={ready.data.details} />}
     </section>

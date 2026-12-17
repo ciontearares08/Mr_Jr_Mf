@@ -1,16 +1,83 @@
-import { CircleAlert, Hourglass } from "lucide-react";
+import { useEffect, useState } from "react";
+import { CircleAlert, Hourglass, Play } from "lucide-react";
+import { Link } from "react-router-dom";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import type { FieldResults } from "@/hooks/useFieldResults";
+import {
+  triggerFieldResultsReload,
+  type FieldResults,
+} from "@/hooks/useFieldResults";
+import { formatDay } from "@/lib/format";
 import type { PendingJob } from "@/services/fieldData";
+import { getField, queueFieldJob } from "@/services/fields";
 
-function formatDay(iso: string): string {
-  return new Date(`${iso}T00:00:00`).toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  });
+/* True when the current user owns the field. Only the owner can start a
+  simulation (POST /fields/{id}/jobs), so viewers do not see the button. */
+function useIsFieldOwner(fieldId: string): boolean {
+  const [owner, setOwner] = useState<{ fieldId: string; isOwner: boolean }>();
+
+  useEffect(() => {
+    let active = true;
+    getField(fieldId)
+      .then((field) => {
+        if (active) setOwner({ fieldId, isOwner: field.role === "owner" });
+      })
+      // Without the field, the button stays hidden. The page shows the error.
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [fieldId]);
+
+  return owner?.fieldId === fieldId && owner.isOwner;
+}
+
+/* Starts a new simulation of the field. The field pages then load again and
+  follow the new job until it is done. */
+function StartSimulationButton({
+  fieldId,
+  label,
+}: {
+  fieldId: string;
+  label: string;
+}) {
+  const isOwner = useIsFieldOwner(fieldId);
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleStart() {
+    setStarting(true);
+    setError(null);
+    try {
+      await queueFieldJob(Number(fieldId));
+      triggerFieldResultsReload();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not start the simulation.",
+      );
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  if (!isOwner) return null;
+  return (
+    <div className="mt-3 flex flex-col items-start gap-2">
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={starting}
+        onClick={handleStart}
+      >
+        <Play className="size-3.5" aria-hidden="true" />
+        {starting ? "Starting..." : label}
+      </Button>
+      {error && <p className="text-xs text-destructive">{error}</p>}
+    </div>
+  );
 }
 
 /* What a field page shows instead of its data: a spinner while loading, a
@@ -19,10 +86,12 @@ function formatDay(iso: string): string {
 export function ResultsPlaceholder({
   result,
   what,
+  fieldId,
 }: {
   result: FieldResults<unknown>;
   // "overview", "timeline", for the error title
   what: string;
+  fieldId?: string;
 }) {
   switch (result.status) {
     case "ready":
@@ -39,9 +108,17 @@ export function ResultsPlaceholder({
           <Hourglass />
           <AlertTitle>No predictions for this field yet</AlertTitle>
           <AlertDescription>
-            {result.message}
-            {result.waiting &&
-              " This page fills in by itself when the run is done."}
+            <p>
+              {result.message}
+              {result.waiting &&
+                " This page fills in by itself when the run is done."}
+            </p>
+            {fieldId && !result.waiting && (
+              <StartSimulationButton
+                fieldId={fieldId}
+                label="Start simulation"
+              />
+            )}
           </AlertDescription>
         </Alert>
       );
@@ -50,7 +127,17 @@ export function ResultsPlaceholder({
         <Alert variant="destructive">
           <CircleAlert />
           <AlertTitle>Could not load the {what}</AlertTitle>
-          <AlertDescription>{result.message}</AlertDescription>
+          <AlertDescription>
+            <p>{result.message}</p>
+            <div className="mt-3">
+              <Link
+                to="/fields"
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+              >
+                Back to My Fields
+              </Link>
+            </div>
+          </AlertDescription>
         </Alert>
       );
   }
@@ -76,19 +163,28 @@ export function ReloadErrorNote({ message }: { message?: string }) {
   running or failed. The page reloads by itself once a running job is done. */
 export function PendingJobNote({
   job,
+  fieldId,
 }: {
   job: PendingJob | null | undefined;
+  fieldId?: string;
 }) {
   if (!job) return null;
-  const forDate = job.demo_date ? ` for ${formatDay(job.demo_date)}` : "";
+  const forDate = job.demo_date
+    ? ` for ${formatDay(job.demo_date, "long")}`
+    : "";
   if (job.status === "failed") {
     return (
       <Alert variant="destructive">
         <CircleAlert />
         <AlertTitle>The newest run{forDate} failed</AlertTitle>
         <AlertDescription>
-          {job.error ? `${job.error} ` : ""}This page shows the last run that
-          finished.
+          <p>
+            {job.error ? `${job.error} ` : ""}This page shows the last run that
+            finished.
+          </p>
+          {fieldId && (
+            <StartSimulationButton fieldId={fieldId} label="Retry simulation" />
+          )}
         </AlertDescription>
       </Alert>
     );

@@ -492,6 +492,7 @@ def take_over_account(user: User, password: str, db: Session) -> None:
     the password, the sessions and any Google link. Does not commit.
     """
     user.password_hash = hash_password(password)
+    user.created_at = datetime.now(UTC)
     db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
     db.execute(delete(OAuthAccount).where(OAuthAccount.user_id == user.id))
 

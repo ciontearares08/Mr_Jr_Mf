@@ -1,7 +1,9 @@
+import math
+
 import pytest
 from pydantic import ValidationError
 
-from api.schemas.field import FieldCreate
+from api.schemas.field import MAX_POLYGON_VERTICES, FieldCreate, FieldUpdate
 
 SQUARE = [[10.38, 55.40], [10.40, 55.40], [10.40, 55.41], [10.38, 55.41]]
 BOWTIE = [[10.38, 55.40], [10.40, 55.41], [10.40, 55.40], [10.38, 55.41]]
@@ -110,3 +112,50 @@ def test_accepts_a_sowing_date_or_window(sowing: dict) -> None:
 def test_rejects_bad_sowing_data(sowing: dict, message: str) -> None:
     with pytest.raises(ValidationError, match=message):
         FieldCreate.model_validate(_sowing(**sowing))
+
+
+def test_rejects_blank_field_name() -> None:
+    data = _field(SQUARE)
+    data["name"] = "   "
+    with pytest.raises(ValidationError, match="cannot be blank"):
+        FieldCreate.model_validate(data)
+
+
+def test_rejects_oversized_field_polygon() -> None:
+    # ~100 km x 100 km in Jutland (> 10,000 ha)
+    huge = [
+        [9.0, 55.5],
+        [10.5, 55.5],
+        [10.5, 56.5],
+        [9.0, 56.5],
+        [9.0, 55.5],
+    ]
+    with pytest.raises(ValidationError, match="too large"):
+        FieldCreate.model_validate(_field(huge))
+
+
+def test_rejects_a_polygon_with_too_many_vertices() -> None:
+    # A small circle with more points than MAX_POLYGON_VERTICES
+    count = MAX_POLYGON_VERTICES + 1
+    ring = [
+        [
+            10.39 + 0.001 * math.cos(2 * math.pi * i / count),
+            55.405 + 0.001 * math.sin(2 * math.pi * i / count),
+        ]
+        for i in range(count)
+    ]
+    ring.append(ring[0])
+    with pytest.raises(ValidationError, match="too many vertices"):
+        FieldCreate.model_validate(_field(ring))
+
+
+def test_strips_the_spaces_around_a_field_name() -> None:
+    data = _field(SQUARE)
+    data["name"] = "  North field  "
+    assert FieldCreate.model_validate(data).name == "North field"
+
+
+@pytest.mark.parametrize("name", ["   ", ""])
+def test_an_update_rejects_a_blank_name(name: str) -> None:
+    with pytest.raises(ValidationError):
+        FieldUpdate.model_validate({"name": name})

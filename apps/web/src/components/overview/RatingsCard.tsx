@@ -1,5 +1,7 @@
 import type { Overview, Rating } from "@/services/fieldData";
 import { ChartNoAxesColumnIncreasing } from "lucide-react";
+import StaleBadge from "@/components/StaleBadge";
+import { formatYield } from "@/lib/format";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 interface RatingsCardProps {
@@ -7,12 +9,24 @@ interface RatingsCardProps {
 }
 
 const RATING_STYLES: Record<Rating, string> = {
-  worst: "bg-red-100 text-red-800",
-  poor: "bg-orange-100 text-orange-800",
-  fair: "bg-yellow-100 text-yellow-800",
-  good: "bg-green-100 text-green-800",
-  great: "bg-emerald-100 text-emerald-800",
+  worst: "bg-red-500/20 text-red-800 dark:text-red-200",
+  poor: "bg-orange-500/20 text-orange-800 dark:text-orange-200",
+  fair: "bg-yellow-500/20 text-yellow-800 dark:text-yellow-200",
+  good: "bg-green-500/20 text-green-800 dark:text-green-200",
+  great: "bg-emerald-500/20 text-emerald-800 dark:text-emerald-200",
 };
+
+function formatMetricValue(
+  value: Overview["metrics"]["lai"]["value"],
+  unit: string,
+  digits = 1,
+): string {
+  if (!value) return "Unavailable";
+  if (unit === "kg/ha") {
+    return formatYield(value.median);
+  }
+  return `${value.median.toFixed(digits)} ${unit}`;
+}
 
 function RatingIndicator({ rating }: { rating: Rating | null }) {
   if (rating === null) {
@@ -33,32 +47,50 @@ function RatingIndicator({ rating }: { rating: Rating | null }) {
 }
 
 export default function RatingsCard({ metrics }: RatingsCardProps) {
+  const stale =
+    metrics.lai.stale || metrics.paw.stale || metrics.predicted_yield.stale;
   const ratings = [
     {
       name: "Leaf Area Index (LAI)",
       rating: metrics.lai.rating,
-      description: "Crop canopy and leaf development",
+      valueText: formatMetricValue(metrics.lai.value, metrics.lai.unit, 2),
+      description: "APSIM-simulated crop canopy development",
     },
     {
       name: "Plant Available Water (PAW)",
       rating: metrics.paw.rating,
-      description: "Water availability in the root zone",
+      valueText: formatMetricValue(metrics.paw.value, metrics.paw.unit, 0),
+      description:
+        "APSIM-estimated root-zone water (not a soil sensor reading)",
     },
     {
       name: "Predicted Yield",
       rating: metrics.predicted_yield.rating,
-      description: "Assessment of simulated crop production",
+      valueText: formatMetricValue(
+        metrics.predicted_yield.value,
+        metrics.predicted_yield.unit,
+        1,
+      ),
+      description: "APSIM-simulated harvest yield estimate",
     },
   ];
 
   return (
     <Card className="h-full">
       <CardHeader>
-        <div className="flex items-center gap-2">
-          <div className="rounded-lg bg-primary/10 p-2 text-primary">
-            <ChartNoAxesColumnIncreasing className="size-5" />
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <div className="rounded-lg bg-primary/10 p-2 text-primary">
+              <ChartNoAxesColumnIncreasing className="size-5" />
+            </div>
+            <div>
+              <CardTitle>Crop Condition</CardTitle>
+              <p className="text-xs text-muted-foreground">
+                APSIM model estimates
+              </p>
+            </div>
           </div>
-          <CardTitle>Crop Condition</CardTitle>
+          {stale && <StaleBadge />}
         </div>
       </CardHeader>
 
@@ -67,7 +99,12 @@ export default function RatingsCard({ metrics }: RatingsCardProps) {
           <div key={item.name}>
             <div className="flex items-center justify-between gap-4">
               <div>
-                <p className="font-medium">{item.name}</p>
+                <p className="font-medium">
+                  {item.name}{" "}
+                  <span className="font-semibold text-primary">
+                    · {item.valueText}
+                  </span>
+                </p>
                 <p className="text-sm text-muted-foreground">
                   {item.description}
                 </p>

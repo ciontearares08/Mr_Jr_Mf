@@ -71,6 +71,17 @@ export async function getOverviewPage(fieldId: string): Promise<OverviewPage> {
   return { overview, details, pending_job: overview.pending_job ?? null };
 }
 
+/* The trends page's data: the daily values for its charts. The page follows
+  no job, so pending_job is always null (see useFieldResults). */
+export type TrendsPage = {
+  details: TimelineDetails;
+  pending_job: null;
+};
+
+export async function getTrendsPage(fieldId: string): Promise<TrendsPage> {
+  return { details: await getTimelineDetails(fieldId), pending_job: null };
+}
+
 export type SatelliteObservation = Schemas["SatelliteObservationRead"];
 
 /* The check of the newest image against the simulation. The API sends null

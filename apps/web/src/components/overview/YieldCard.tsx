@@ -1,5 +1,6 @@
 import { Wheat } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { formatYield } from "@/lib/format";
 import type { Overview } from "@/services/fieldData";
 
 interface YieldCardProps {
@@ -44,27 +45,18 @@ export default function YieldCard({ metric }: YieldCardProps) {
         <div>
           <p className="text-sm text-muted-foreground">Expected yield</p>
 
-          <p className="text-3xl font-bold">
-            {median.toFixed(2)}{" "}
-            <span className="text-lg font-medium text-muted-foreground">
-              {metric.unit}
-            </span>
-          </p>
+          <p className="text-3xl font-bold">{formatYield(median)}</p>
         </div>
 
         <div className="grid grid-cols-2 gap-3">
           <div className="rounded-lg bg-muted/50 p-3">
             <p className="text-sm text-muted-foreground">Minimum</p>
-            <p className="text-lg font-semibold">
-              {min.toFixed(2)} {metric.unit}
-            </p>
+            <p className="text-lg font-semibold">{formatYield(min)}</p>
           </div>
 
           <div className="rounded-lg bg-muted/50 p-3">
             <p className="text-sm text-muted-foreground">Maximum</p>
-            <p className="text-lg font-semibold">
-              {max.toFixed(2)} {metric.unit}
-            </p>
+            <p className="text-lg font-semibold">{formatYield(max)}</p>
           </div>
         </div>
 

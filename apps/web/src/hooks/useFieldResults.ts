@@ -21,7 +21,16 @@ export type FieldResults<T> =
 // After a failed reload, how long until the hook tries again
 const RETRY_MS = 10_000;
 
-// The routes that answer with a pending_job (overview, timeline)
+// Sent after the user starts a simulation, so every field page loads again
+// and starts to follow the new job
+const RESULTS_RELOAD_EVENT = "field-results-reload";
+
+export function triggerFieldResultsReload(): void {
+  window.dispatchEvent(new Event(RESULTS_RELOAD_EVENT));
+}
+
+// What a page loads: its data, with the pending_job of the overview or the
+// timeline. A page without one (trends) sets pending_job to null.
 type MaybePending = { pending_job?: PendingJob | null };
 
 // A job from pending_job or from the field's runs
@@ -60,7 +69,8 @@ export function useFieldResults<T extends MaybePending>(
   load: (fieldId: string) => Promise<T>,
 ): FieldResults<T> {
   const [loaded, setLoaded] = useState<Loaded<T> | null>(null);
-  // Bumped to load again: the demo date moved, or a followed job finished
+  // Bumped to load again: the demo date moved, the user started a job, or a
+  // followed job finished
   const [reloads, setReloads] = useState(0);
   // The last followed job that finished, so each one reloads only once
   const [lastFinished, setLastFinished] = useState<string | null>(null);
@@ -68,7 +78,11 @@ export function useFieldResults<T extends MaybePending>(
   useEffect(() => {
     const reload = () => setReloads((n) => n + 1);
     window.addEventListener(DEMO_DATE_CHANGED, reload);
-    return () => window.removeEventListener(DEMO_DATE_CHANGED, reload);
+    window.addEventListener(RESULTS_RELOAD_EVENT, reload);
+    return () => {
+      window.removeEventListener(DEMO_DATE_CHANGED, reload);
+      window.removeEventListener(RESULTS_RELOAD_EVENT, reload);
+    };
   }, []);
 
   const current = loaded !== null && loaded.fieldId === fieldId ? loaded : null;

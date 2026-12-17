@@ -616,6 +616,7 @@ function DeleteAccountCard({ hasPassword }: { hasPassword: boolean }) {
 
   async function handleStartDelete() {
     setError(null);
+    setPreview(null);
     setOpen(true);
     setLoadingPreview(true);
     try {
@@ -768,7 +769,7 @@ function DeleteAccountCard({ hasPassword }: { hasPassword: boolean }) {
               <Button
                 type="submit"
                 variant="destructive"
-                disabled={deleting || loadingPreview}
+                disabled={deleting || loadingPreview || preview === null}
               >
                 {deleting
                   ? "Deleting account..."
@@ -779,6 +780,7 @@ function DeleteAccountCard({ hasPassword }: { hasPassword: boolean }) {
                 variant="outline"
                 onClick={() => {
                   setOpen(false);
+                  setPreview(null);
                   setPassword("");
                   setConfirmed(false);
                   setError(null);

@@ -136,6 +136,14 @@ def test_field_pixels_counts_the_pixel_centers_inside_the_field() -> None:
     assert sentinel.field_pixels(triangle) == 10
 
 
+def test_field_pixels_counts_by_area_when_the_grid_is_too_large() -> None:
+    # 20 x 20 km: 1,000 x 1,000 pixels, more than MAX_GRID_PIXELS
+    side = 20_000
+    huge = Polygon([(0, 0), (side, 0), (side, side), (0, side), (0, 0)])
+
+    assert sentinel.field_pixels(huge) == 1_000_000
+
+
 @pytest.fixture
 def credentials(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sentinel, "CLIENT_ID", "sh-test")

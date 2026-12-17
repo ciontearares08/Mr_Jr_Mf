@@ -238,32 +238,50 @@ def requeue_stuck_runs(db: Session, now: dt.datetime | None = None) -> int:
 
     A run is stuck when it is still running STUCK_AFTER after a worker took it,
     for example because the worker container stopped. Does not commit.
+
+    It takes the same job lock as take_job (see try_lock_job), so it changes
+    all stuck runs of a job together, and never a job that a worker is taking
+    at the same moment.
     """
     now = now or dt.datetime.now(dt.UTC)
-    stuck = db.scalars(
-        select(SimulationRun)
+    candidate_jobs = db.scalars(
+        select(SimulationRun.job_id)
         .where(
             SimulationRun.status == RunStatus.running,
             SimulationRun.started_at < now - STUCK_AFTER,
         )
-        .with_for_update(skip_locked=True)
+        .distinct()
     ).all()
-    for run in stuck:
-        # attempts also counts the takes after a temporary problem; those were
-        # not stuck, so leave them out
-        if run.attempts - run.retries < MAX_ATTEMPTS:
-            run.status = RunStatus.queued
-            run.started_at = None
-        else:
-            run.status = RunStatus.failed
-            run.error = (
-                f"The run was still running after {STUCK_AFTER} twice, "
-                "so it was stopped."
+    total = 0
+    for job_id in candidate_jobs:
+        if not try_lock_job(db, job_id):
+            continue  # a worker is taking this job right now
+        stuck = db.scalars(
+            select(SimulationRun)
+            .where(
+                SimulationRun.job_id == job_id,
+                SimulationRun.status == RunStatus.running,
+                SimulationRun.started_at < now - STUCK_AFTER,
             )
-            run.finished_at = now
-    if stuck:
-        logger.warning("Found %d stuck runs", len(stuck))
-    return len(stuck)
+            .with_for_update()
+        ).all()
+        for run in stuck:
+            # attempts also counts the takes after a temporary problem; those were
+            # not stuck, so leave them out
+            if run.attempts - run.retries < MAX_ATTEMPTS:
+                run.status = RunStatus.queued
+                run.started_at = None
+            else:
+                run.status = RunStatus.failed
+                run.error = (
+                    f"The run was still running after {STUCK_AFTER} twice, "
+                    "so it was stopped."
+                )
+                run.finished_at = now
+        total += len(stuck)
+    if total:
+        logger.warning("Found %d stuck runs", total)
+    return total
 
 
 def take_job(db: Session) -> list[SimulationRun]:
@@ -286,7 +304,7 @@ def take_job(db: Session) -> list[SimulationRun]:
         .limit(CANDIDATE_JOBS)
     ).all()
     for job_id in candidates:
-        if not db.scalar(select(func.pg_try_advisory_xact_lock(job_lock_key(job_id)))):
+        if not try_lock_job(db, job_id):
             continue  # another worker is taking this job
         runs = db.scalars(
             select(SimulationRun)
@@ -314,6 +332,15 @@ def take_job(db: Session) -> list[SimulationRun]:
 def ready_to_run() -> ColumnElement[bool]:
     """The condition for a queued run that does not wait for a retry."""
     return or_(SimulationRun.retry_at.is_(None), SimulationRun.retry_at <= func.now())
+
+
+def try_lock_job(db: Session, job_id: uuid.UUID) -> bool:
+    """Take the advisory lock of a job, if no other worker holds it.
+
+    The lock ends with the transaction. Returns False when another worker
+    holds it.
+    """
+    return bool(db.scalar(select(func.pg_try_advisory_xact_lock(job_lock_key(job_id)))))
 
 
 def job_lock_key(job_id: uuid.UUID) -> int:
@@ -584,6 +611,9 @@ def season_weather(db: Session, cell_id: str, season: str) -> list[dict[str, Any
 
 def store_result(db: Session, run: SimulationRun, result: dict[str, Any]) -> None:
     """Store the daily rows of one member and mark its run done."""
+    if not result.get("daily"):
+        fail_runs([run], "Simulation produced no daily results.")
+        return
     db.execute(
         insert(SimulationDaily),
         [
@@ -679,13 +709,13 @@ def work_once(db: Session, sim: SimClient = http_sim_client) -> uuid.UUID | None
         if load_job_weather(db, runs, taken):
             run_job(db, runs, sim, taken)
         db.commit()
-    except Exception as error:
+    except Exception:
         # Anything unexpected fails the job instead of leaving it running until
         # it counts as stuck
         logger.exception("Job %s failed", job_id)
         db.rollback()
         try:
-            message = f"The worker failed: {type(error).__name__}: {error}"
+            message = "The simulation worker hit an unexpected error. Try again later."
             fail_runs(owned_runs(db, taken), message)
             db.commit()
         except Exception:

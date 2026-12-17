@@ -28,6 +28,7 @@ import {
   type SourceInfo,
   type TechnicalDetails,
 } from "@/services/technical";
+import { useDemoDateReloads } from "@/hooks/useDemoDateReloads";
 
 function formatDate(date: string | null | undefined): string {
   if (!date) return "None";
@@ -335,6 +336,7 @@ export default function FieldTechnical() {
     data?: TechnicalDetails;
     error?: string;
   } | null>(null);
+  const reloads = useDemoDateReloads();
 
   useEffect(() => {
     let cancelled = false;
@@ -358,7 +360,7 @@ export default function FieldTechnical() {
     return () => {
       cancelled = true;
     };
-  }, [id]);
+  }, [id, reloads]);
 
   const current = result?.id === id ? result : null;
   const error = current?.error;

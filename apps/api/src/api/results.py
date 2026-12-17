@@ -51,6 +51,16 @@ TILLERING = "Tillering"
 RESULTS_VERSION = 3
 
 UNITS = {"lai": "m²/m²", "biomass": "g/m²", "grain_yield": "kg/ha", "paw": "mm"}
+# The units of every series on /timeline/details
+DETAIL_UNITS = {
+    **UNITS,
+    "biomass_n": "g/m²",
+    "grain_n": "g/m²",
+    "sw_layers": "mm/mm",
+    "paw_layers": "mm",
+    "temp_c": "°C",
+    "rain_mm": "mm",
+}
 
 
 @dataclass(frozen=True)
@@ -97,6 +107,10 @@ class DayValues:
     grain_yield: float | None
     # Plant available water in the root zone, mm
     paw: float | None
+    biomass_n: float | None = None
+    grain_n: float | None = None
+    sw_layers: tuple[float | None, ...] | None = None
+    paw_layers: tuple[float | None, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -220,6 +234,10 @@ def daily_series(rows: Sequence[SimulationDaily]) -> list[DayValues]:
             biomass=row.biomass,
             grain_yield=row.grain_yield,
             paw=root_zone_paw(row.paw),
+            biomass_n=row.biomass_n,
+            grain_n=row.grain_n,
+            sw_layers=tuple(row.sw) if row.sw else None,
+            paw_layers=tuple(row.paw) if row.paw else None,
         )
         for row in rows
     ]
@@ -306,6 +324,11 @@ def most_common(values: Sequence[str]) -> str:
     return Counter(values).most_common(1)[0][0]
 
 
+# Columns that hold a state of the soil, not an amount that grows from zero.
+# Before the first row of a run, these take the first day's value.
+STATE_COLUMNS = ("paw", "sw_layers", "paw_layers")
+
+
 class RunCursor:
     """Walk the days of one run in date order, for timeline_days.
 
@@ -333,8 +356,27 @@ class RunCursor:
         if not self.series:
             return None
         if self.passed == 0:
-            return 0.0 if column != "paw" else self.series[0].paw
+            if column in STATE_COLUMNS:
+                return getattr(self.series[0], column)
+            return 0.0
         return getattr(self.series[self.passed - 1], column)
+
+
+def layer_ranges(
+    all_layers: Sequence[tuple[float | None, ...] | None],
+) -> list[FloatRange] | None:
+    """Return per-layer FloatRange across runs, or None if no layers are stored."""
+    present = [layers for layers in all_layers if layers]
+    if not present:
+        return None
+    count = min(len(layers) for layers in present)
+    ranges: list[FloatRange] = []
+    for index in range(count):
+        layer_range = known_range([layers[index] for layers in present])
+        if layer_range is None:
+            return None
+        ranges.append(layer_range)
+    return ranges or None
 
 
 def timeline_days(
@@ -375,6 +417,16 @@ def timeline_days(
                 stage_code=most_common(stages),
                 zadoks=zadoks.median,
                 **values,
+                biomass_n=known_range(
+                    [cursor.value("biomass_n") for cursor in cursors]
+                ),
+                grain_n=known_range([cursor.value("grain_n") for cursor in cursors]),
+                sw_layers=layer_ranges(
+                    [cursor.value("sw_layers") for cursor in cursors]
+                ),
+                paw_layers=layer_ranges(
+                    [cursor.value("paw_layers") for cursor in cursors]
+                ),
             )
         )
     return days

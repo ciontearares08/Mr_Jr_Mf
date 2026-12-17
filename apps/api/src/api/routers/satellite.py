@@ -1,7 +1,7 @@
 """Sentinel-2 indices of a field (S6-37)."""
 
 from fastapi import APIRouter
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from api.auth.permissions import require_role
 from api.db.models.field_member import FieldRole
@@ -41,8 +41,15 @@ def read_satellite(field_id: int, user: CurrentUser, db: DbSession) -> Satellite
     # Rows of an earlier season, or from before a sowing date that moved later
     if first_day is not None:
         query = query.where(SatelliteObservation.date >= first_day)
-    rows = db.scalars(query)
+    # The newest download, cloudy days too: it says when the data was last
+    # checked, also when the check found only clouds
+    last_checked = db.scalar(
+        select(func.max(SatelliteObservation.fetched_at)).where(
+            SatelliteObservation.field_id == field_id
+        )
+    )
     return SatelliteSeries(
+        updated_at=last_checked,
         complete=complete,
         observations=[
             SatelliteObservationRead(
@@ -52,6 +59,6 @@ def read_satellite(field_id: int, user: CurrentUser, db: DbSession) -> Satellite
                 reci=row.reci,
                 ndwi=row.ndwi,
             )
-            for row in rows
+            for row in db.scalars(query)
         ],
     )

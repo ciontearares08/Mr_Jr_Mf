@@ -313,6 +313,11 @@ def test_registering_takes_over_an_abandoned_account(
     assert old.status_code == 401
     new = client.post("/auth/token", data={"username": email, "password": new_password})
     assert new.status_code == 200
+    # Taking over resets created_at, so nobody can immediately hijack it again
+    hijack = client.post(
+        "/auth/register", json={"email": email, "password": "attacker password!"}
+    )
+    assert hijack.status_code == 400
 
 
 def test_registering_does_not_take_over_a_new_unconfirmed_account(
