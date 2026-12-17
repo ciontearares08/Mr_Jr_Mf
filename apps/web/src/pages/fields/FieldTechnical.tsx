@@ -28,7 +28,7 @@ import {
   type SourceInfo,
   type TechnicalDetails,
 } from "@/services/technical";
-import { DEMO_DATE_CHANGED } from "@/services/fields";
+import { useDemoDateReloads } from "@/hooks/useDemoDateReloads";
 
 function formatDate(date: string | null | undefined): string {
   if (!date) return "None";
@@ -336,13 +336,7 @@ export default function FieldTechnical() {
     data?: TechnicalDetails;
     error?: string;
   } | null>(null);
-  const [reloads, setReloads] = useState(0);
-
-  useEffect(() => {
-    const bump = () => setReloads((n) => n + 1);
-    window.addEventListener(DEMO_DATE_CHANGED, bump);
-    return () => window.removeEventListener(DEMO_DATE_CHANGED, bump);
-  }, []);
+  const reloads = useDemoDateReloads();
 
   useEffect(() => {
     let cancelled = false;

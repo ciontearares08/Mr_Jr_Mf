@@ -7,9 +7,11 @@ import {
   ReloadErrorNote,
   ResultsPlaceholder,
 } from "@/components/overview/ResultsStatus";
+import StaleBadge from "@/components/StaleBadge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useFieldResults } from "@/hooks/useFieldResults";
+import { dayToTime, formatAxisDay, formatDay } from "@/lib/format";
 import {
   getTimeline,
   type DateRange,
@@ -17,29 +19,23 @@ import {
 } from "@/services/fieldData";
 
 const DAY_MS = 86_400_000;
+// Empty days before the first and after the last date on the axis, so the
+// dots and labels at the ends are not cut off
+const PAD_BEFORE_DAYS = 10;
+const PAD_AFTER_DAYS = 14;
+// Month labels nearer to the ends than this (in % of the axis) are left out,
+// because they would overlap the edge
+const MONTH_LABEL_MIN_PCT = 2;
+const MONTH_LABEL_MAX_PCT = 96;
+// A date label further right than this (in %) goes on the left of its dot,
+// so it stays inside the row
+const FLIP_LABEL_PCT = 82;
+// The narrowest range bar, in %, so a range of one or two days stays visible
+const MIN_BAR_PCT = 0.8;
 
-function parseIsoDay(iso: string): number {
-  const [y, m, d] = iso.split("-").map(Number);
-  return Date.UTC(y, (m || 1) - 1, d || 1);
-}
-
-function formatShortDate(iso: string): string {
-  const dt = new Date(parseIsoDay(iso));
-  return dt.toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-    timeZone: "UTC",
-  });
-}
-
-function formatLongDate(iso: string): string {
-  const dt = new Date(parseIsoDay(iso));
-  return dt.toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    timeZone: "UTC",
-  });
+// "15 Mar", from a day such as "2026-03-15"
+function formatShortDate(day: string): string {
+  return formatAxisDay(dayToTime(day));
 }
 
 function clampPct(pct: number): number {
@@ -54,49 +50,38 @@ type MonthTick = {
 };
 
 function computeAxis(stages: TimelineStage[], asOf: string) {
-  const timestamps: number[] = [parseIsoDay(asOf)];
+  const timestamps: number[] = [dayToTime(asOf)];
   for (const s of stages) {
-    timestamps.push(parseIsoDay(s.start.min), parseIsoDay(s.start.max));
+    timestamps.push(dayToTime(s.start.min), dayToTime(s.start.max));
   }
   const minMs = Math.min(...timestamps);
   const maxMs = Math.max(...timestamps);
-  // Pad by ~10 days on each side so edge dots and labels have breathing room
-  const startMs = minMs - 10 * DAY_MS;
-  const endMs = Math.max(maxMs + 14 * DAY_MS, startMs + DAY_MS);
+  const startMs = minMs - PAD_BEFORE_DAYS * DAY_MS;
+  const endMs = maxMs + PAD_AFTER_DAYS * DAY_MS;
   const spanMs = endMs - startMs;
 
   const toPct = (iso: string) =>
-    clampPct(((parseIsoDay(iso) - startMs) / spanMs) * 100);
+    clampPct(((dayToTime(iso) - startMs) / spanMs) * 100);
 
-  // Build monthly ticks from the first month boundary after startMs up to endMs
+  // A tick on the 1st of every month on the axis. Date.UTC carries a month
+  // past December into the next year, so month can count on past 11.
   const months: MonthTick[] = [];
-  const startDate = new Date(startMs);
-  let year = startDate.getUTCFullYear();
-  let month = startDate.getUTCMonth();
-  if (startDate.getUTCDate() > 1) {
-    month += 1;
-    if (month > 11) {
-      month = 0;
-      year += 1;
-    }
-  }
-  while (true) {
-    const ms = Date.UTC(year, month, 1);
-    if (ms > endMs) break;
-    const pct = clampPct(((ms - startMs) / spanMs) * 100);
-    // Skip ticks too close to the outer edges so labels never collide
-    if (pct >= 2 && pct <= 96) {
-      const label = new Date(ms).toLocaleDateString("en-GB", {
+  const first = new Date(startMs);
+  const year = first.getUTCFullYear();
+  let month =
+    first.getUTCDate() === 1 ? first.getUTCMonth() : first.getUTCMonth() + 1;
+  let tick = Date.UTC(year, month, 1);
+  while (tick <= endMs) {
+    const pct = ((tick - startMs) / spanMs) * 100;
+    if (pct >= MONTH_LABEL_MIN_PCT && pct <= MONTH_LABEL_MAX_PCT) {
+      const label = new Date(tick).toLocaleDateString("en-GB", {
         month: "short",
         timeZone: "UTC",
       });
-      months.push({ key: `${year}-${month}`, label, pct });
+      months.push({ key: String(tick), label, pct });
     }
     month += 1;
-    if (month > 11) {
-      month = 0;
-      year += 1;
-    }
+    tick = Date.UTC(year, month, 1);
   }
 
   return { startMs, endMs, toPct, months };
@@ -150,10 +135,9 @@ function StageRow({
   const rightPct = toPct(range.max);
   const medianPct = toPct(range.median);
   const isPoint = range.min === range.max;
-  const widthPct = Math.max(0.8, rightPct - leftPct);
+  const widthPct = Math.max(MIN_BAR_PCT, rightPct - leftPct);
   const style = statusStyle(stage.status);
-  // Flip inline date label to the left of the marker when near the right edge
-  const labelOnLeft = (isPoint ? medianPct : rightPct) > 82;
+  const labelOnLeft = (isPoint ? medianPct : rightPct) > FLIP_LABEL_PCT;
 
   return (
     <div
@@ -269,7 +253,7 @@ function StageRow({
               <span>
                 Date:{" "}
                 <strong className="font-medium text-foreground">
-                  {formatLongDate(range.median)}
+                  {formatDay(range.median)}
                 </strong>
               </span>
             ) : (
@@ -277,19 +261,19 @@ function StageRow({
                 <span>
                   Earliest:{" "}
                   <strong className="font-medium text-foreground">
-                    {formatLongDate(range.min)}
+                    {formatDay(range.min)}
                   </strong>
                 </span>
                 <span>
                   Median:{" "}
                   <strong className="font-medium text-foreground">
-                    {formatLongDate(range.median)}
+                    {formatDay(range.median)}
                   </strong>
                 </span>
                 <span>
                   Latest:{" "}
                   <strong className="font-medium text-foreground">
-                    {formatLongDate(range.max)}
+                    {formatDay(range.max)}
                   </strong>
                 </span>
               </>
@@ -358,14 +342,10 @@ export default function FieldTimeline() {
             <span>
               Demo date:{" "}
               <span className="font-medium text-foreground">
-                {formatLongDate(data.as_of)}
+                {formatDay(data.as_of)}
               </span>
             </span>
-            {data.stale && (
-              <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-xs font-medium text-amber-800 dark:text-amber-200">
-                Outdated
-              </span>
-            )}
+            {data.stale && <StaleBadge />}
           </div>
         )}
       </header>

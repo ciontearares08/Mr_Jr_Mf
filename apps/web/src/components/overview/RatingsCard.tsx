@@ -1,5 +1,6 @@
 import type { Overview, Rating } from "@/services/fieldData";
 import { ChartNoAxesColumnIncreasing } from "lucide-react";
+import StaleBadge from "@/components/StaleBadge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 interface RatingsCardProps {
@@ -87,11 +88,7 @@ export default function RatingsCard({ metrics }: RatingsCardProps) {
               </p>
             </div>
           </div>
-          {stale && (
-            <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-xs font-medium text-amber-800 dark:text-amber-200">
-              Outdated
-            </span>
-          )}
+          {stale && <StaleBadge />}
         </div>
       </CardHeader>
 

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CircleAlert, Hourglass, Play } from "lucide-react";
 import { Link } from "react-router-dom";
 
@@ -9,27 +9,33 @@ import {
   triggerFieldResultsReload,
   type FieldResults,
 } from "@/hooks/useFieldResults";
+import { formatDay } from "@/lib/format";
 import type { PendingJob } from "@/services/fieldData";
-import { ApiError, queueFieldJob } from "@/services/fields";
+import { getField, queueFieldJob } from "@/services/fields";
 
-function formatDay(iso: string): string {
-  return new Date(`${iso}T00:00:00`).toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  });
+/* True when the current user owns the field. Only the owner can start a
+  simulation (POST /fields/{id}/jobs), so viewers do not see the button. */
+function useIsFieldOwner(fieldId: string): boolean {
+  const [owner, setOwner] = useState<{ fieldId: string; isOwner: boolean }>();
+
+  useEffect(() => {
+    let active = true;
+    getField(fieldId)
+      .then((field) => {
+        if (active) setOwner({ fieldId, isOwner: field.role === "owner" });
+      })
+      // Without the field, the button stays hidden. The page shows the error.
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [fieldId]);
+
+  return owner?.fieldId === fieldId && owner.isOwner;
 }
 
-function cleanNoResultsMessage(message: string): string {
-  return message
-    .replace(/\s*Start one with POST \/fields\/\d+\/jobs\.?/i, "")
-    .replace(
-      /\s*The owner can start it again with POST \/fields\/\d+\/jobs\.?/i,
-      "",
-    )
-    .trim();
-}
-
+/* Starts a new simulation of the field. The field pages then load again and
+  follow the new job until it is done. */
 function StartSimulationButton({
   fieldId,
   label,
@@ -37,30 +43,26 @@ function StartSimulationButton({
   fieldId: string;
   label: string;
 }) {
+  const isOwner = useIsFieldOwner(fieldId);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function handleStart() {
-    const numericId = Number(fieldId);
-    if (!Number.isInteger(numericId)) return;
     setStarting(true);
     setError(null);
     try {
-      await queueFieldJob(numericId);
+      await queueFieldJob(Number(fieldId));
       triggerFieldResultsReload();
     } catch (err) {
-      if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
-        setError("Only the field owner can start or retry simulations.");
-      } else {
-        setError(
-          err instanceof Error ? err.message : "Could not start simulation.",
-        );
-      }
+      setError(
+        err instanceof Error ? err.message : "Could not start the simulation.",
+      );
     } finally {
       setStarting(false);
     }
   }
 
+  if (!isOwner) return null;
   return (
     <div className="mt-3 flex flex-col items-start gap-2">
       <Button
@@ -107,7 +109,7 @@ export function ResultsPlaceholder({
           <AlertTitle>No predictions for this field yet</AlertTitle>
           <AlertDescription>
             <p>
-              {cleanNoResultsMessage(result.message)}
+              {result.message}
               {result.waiting &&
                 " This page fills in by itself when the run is done."}
             </p>
@@ -167,7 +169,9 @@ export function PendingJobNote({
   fieldId?: string;
 }) {
   if (!job) return null;
-  const forDate = job.demo_date ? ` for ${formatDay(job.demo_date)}` : "";
+  const forDate = job.demo_date
+    ? ` for ${formatDay(job.demo_date, "long")}`
+    : "";
   if (job.status === "failed") {
     return (
       <Alert variant="destructive">

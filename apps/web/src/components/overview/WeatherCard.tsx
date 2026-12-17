@@ -1,6 +1,8 @@
 import { CloudRain, CloudSun, Droplets, Thermometer, Wind } from "lucide-react";
 
+import StaleBadge from "@/components/StaleBadge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { formatDay, formatMoment } from "@/lib/format";
 import type { Overview } from "@/services/fieldData";
 
 interface WeatherCardProps {
@@ -8,24 +10,8 @@ interface WeatherCardProps {
   asOf: string;
 }
 
-function formatDate(iso: string): string {
-  return new Date(`${iso}T00:00:00`).toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  });
-}
-
-function formatTimestamp(iso: string): string {
-  return new Date(iso).toLocaleString("en-GB", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
+/* DMI's weather on the demo date. When that day is missing, the API sends
+  the last earlier day and marks it stale, so the card names its date. */
 export default function WeatherCard({ weather, asOf }: WeatherCardProps) {
   return (
     <Card className="h-full">
@@ -43,9 +29,7 @@ export default function WeatherCard({ weather, asOf }: WeatherCardProps) {
             </div>
           </div>
           {weather?.stale && (
-            <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-xs font-medium text-amber-800 dark:text-amber-200">
-              Outdated ({formatDate(weather.date)})
-            </span>
+            <StaleBadge>Outdated ({formatDay(weather.date)})</StaleBadge>
           )}
         </div>
       </CardHeader>
@@ -53,7 +37,7 @@ export default function WeatherCard({ weather, asOf }: WeatherCardProps) {
       <CardContent>
         {weather === null ? (
           <p className="text-sm text-muted-foreground">
-            No DMI weather data is available for {formatDate(asOf)} yet.
+            No DMI weather data is available for {formatDay(asOf)} yet.
           </p>
         ) : (
           <div className="space-y-4">
@@ -107,8 +91,8 @@ export default function WeatherCard({ weather, asOf }: WeatherCardProps) {
             </div>
 
             <p className="text-xs text-muted-foreground">
-              Observation date: {formatDate(weather.date)} · Last updated{" "}
-              {formatTimestamp(weather.updated_at)}
+              Observation date: {formatDay(weather.date)} · Last updated{" "}
+              {formatMoment(weather.updated_at)}
             </p>
           </div>
         )}

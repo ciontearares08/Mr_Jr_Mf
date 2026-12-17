@@ -1,11 +1,9 @@
 import {
   createContext,
-  createElement,
   useCallback,
   useContext,
   useEffect,
   useState,
-  type ReactNode,
 } from "react";
 
 import {
@@ -54,9 +52,10 @@ function tokenOf(state: AuthState): string | null {
  */
 const RELOAD_EVENT = "current-user-reload";
 
-const CurrentUserContext = createContext<CurrentUser | null>(null);
+// Filled by CurrentUserProvider, which runs useCurrentUserState once for the app
+export const CurrentUserContext = createContext<CurrentUser | null>(null);
 
-function useCurrentUserState(): CurrentUser {
+export function useCurrentUserState(): CurrentUser {
   const [token, setToken] = useState(() => tokenOf(getAuthState()));
   const [checking, setChecking] = useState(token === null);
   const [me, setMe] = useState<UserRead | null>(null);
@@ -142,15 +141,10 @@ function useCurrentUserState(): CurrentUser {
   };
 }
 
-export function CurrentUserProvider({ children }: { children: ReactNode }) {
-  const value = useCurrentUserState();
-  return createElement(CurrentUserContext.Provider, { value }, children);
-}
-
 export function useCurrentUser(): CurrentUser {
-  const ctx = useContext(CurrentUserContext);
-  if (ctx === null) {
-    throw new Error("useCurrentUser must be used within CurrentUserProvider");
+  const user = useContext(CurrentUserContext);
+  if (user === null) {
+    throw new Error("useCurrentUser must be used inside CurrentUserProvider");
   }
-  return ctx;
+  return user;
 }

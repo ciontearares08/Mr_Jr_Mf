@@ -10,6 +10,8 @@ import AlertList from "@/components/overview/AlertList";
 import SeasonCharts from "@/components/overview/SeasonCharts";
 import SatelliteCard from "@/components/overview/SatelliteCard";
 import WeatherCard from "@/components/overview/WeatherCard";
+import StaleBadge from "@/components/StaleBadge";
+import { formatMoment } from "@/lib/format";
 import {
   PendingJobNote,
   ReloadErrorNote,
@@ -21,16 +23,6 @@ function formatDate(date: string): string {
     day: "numeric",
     month: "long",
     year: "numeric",
-  });
-}
-
-function formatTimestamp(iso: string): string {
-  return new Date(iso).toLocaleString("en-GB", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
   });
 }
 
@@ -56,12 +48,8 @@ export default function GetField() {
 
           <p className="mt-2 text-sm text-muted-foreground">
             As of {formatDate(ready.data.overview.as_of)} · Last simulated{" "}
-            {formatTimestamp(ready.data.overview.stage.updated_at)}
-            {ready.data.overview.stage.stale && (
-              <span className="ml-2 rounded-full bg-amber-500/20 px-2 py-0.5 text-xs font-medium text-amber-800 dark:text-amber-200">
-                Outdated
-              </span>
-            )}
+            {formatMoment(ready.data.overview.stage.updated_at)}{" "}
+            {ready.data.overview.stage.stale && <StaleBadge />}
           </p>
         </div>
       ) : (
@@ -85,6 +73,8 @@ export default function GetField() {
               currentSince={ready.data.overview.stage.current_since}
             />
 
+            {/* key: on another field the card starts again at the first
+              upcoming stage, not at the stage the user paged to before */}
             <UpcomingStagesCard
               key={id}
               upcoming={ready.data.overview.stage.upcoming}

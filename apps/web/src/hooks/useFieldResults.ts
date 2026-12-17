@@ -20,13 +20,17 @@ export type FieldResults<T> =
 
 // After a failed reload, how long until the hook tries again
 const RETRY_MS = 10_000;
+
+// Sent after the user starts a simulation, so every field page loads again
+// and starts to follow the new job
 const RESULTS_RELOAD_EVENT = "field-results-reload";
 
 export function triggerFieldResultsReload(): void {
   window.dispatchEvent(new Event(RESULTS_RELOAD_EVENT));
 }
 
-// The routes that answer with a pending_job (overview, timeline)
+// What a page loads: its data, with the pending_job of the overview or the
+// timeline. A page without one (trends) sets pending_job to null.
 type MaybePending = { pending_job?: PendingJob | null };
 
 // A job from pending_job or from the field's runs
@@ -60,13 +64,16 @@ function runningJobId(job: JobState | null | undefined): string | null {
  * load must be a function defined outside the component (getOverview, ...),
  * so it is the same on every render.
  */
-export function useFieldResults<T extends object>(
+export function useFieldResults<T extends MaybePending>(
   fieldId: string | undefined,
   load: (fieldId: string) => Promise<T>,
 ): FieldResults<T> {
   const [loaded, setLoaded] = useState<Loaded<T> | null>(null);
-  // Bumped to load again: the demo date moved, or a user started a job
+  // Bumped to load again: the demo date moved, the user started a job, or a
+  // followed job finished
   const [reloads, setReloads] = useState(0);
+  // The last followed job that finished, so each one reloads only once
+  const [lastFinished, setLastFinished] = useState<string | null>(null);
 
   useEffect(() => {
     const reload = () => setReloads((n) => n + 1);
@@ -83,15 +90,18 @@ export function useFieldResults<T extends object>(
     current === null
       ? null
       : current.result.status === "ready"
-        ? runningJobId(
-            (current.result.data as MaybePending).pending_job,
-          )
+        ? runningJobId(current.result.data.pending_job)
         : current.firstJobId;
   const { job } = useJob(followed);
   const finishedJobId =
     job !== null && (job.status === "done" || job.status === "failed")
       ? job.id
       : null;
+  if (finishedJobId !== null && finishedJobId !== lastFinished) {
+    // Set while rendering, so React renders again at once with both values
+    setLastFinished(finishedJobId);
+    setReloads((n) => n + 1);
+  }
 
   useEffect(() => {
     if (!fieldId) return;
@@ -161,7 +171,7 @@ export function useFieldResults<T extends object>(
       active = false;
       clearTimeout(retry);
     };
-  }, [fieldId, load, reloads, finishedJobId]);
+  }, [fieldId, load, reloads]);
 
   if (!fieldId) {
     return { status: "error", message: "No field in the address." };
