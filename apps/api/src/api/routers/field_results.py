@@ -127,7 +127,7 @@ def shown_job(
     - The field has no job for today's inputs yet: show the newest finished
       job, nothing is pending.
     """
-    runs = current_job_runs(db, field.id, current_inputs_hash(field, demo_date))
+    runs = current_job_runs(db, field.id, current_inputs_hash(db, field, demo_date))
     if runs and job_status(runs) == JobStatus.done:
         return finished_job(db, runs[0].job_id), None
     job = finished_job_or_409(db, field.id)

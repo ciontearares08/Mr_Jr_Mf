@@ -85,6 +85,50 @@ export interface paths {
         patch: operations["update_field_fields__field_id__patch"];
         trace?: never;
     };
+    "/fields/{field_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Field Events
+         * @description List recorded agricultural actions for a field, oldest first.
+         */
+        get: operations["list_field_events_fields__field_id__events_get"];
+        put?: never;
+        /**
+         * Create Field Event
+         * @description Record an irrigation or fertiliser action and queue a new simulation.
+         */
+        post: operations["create_field_event_fields__field_id__events_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/fields/{field_id}/events/{event_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Field Event
+         * @description Delete a recorded action from a field and queue an updated simulation.
+         */
+        delete: operations["delete_field_event_fields__field_id__events__event_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/fields/{field_id}/overview": {
         parameters: {
             query?: never;
@@ -805,6 +849,11 @@ export interface components {
             /** Email */
             email: string;
         };
+        /**
+         * EventType
+         * @enum {string}
+         */
+        EventType: "irrigation" | "fertiliser";
         /** ExportedAllowedEmail */
         ExportedAllowedEmail: {
             /** Email */
@@ -848,6 +897,29 @@ export interface components {
             created_at: string;
             /** Allowed Emails */
             allowed_emails?: components["schemas"]["ExportedAllowedEmail"][] | null;
+        };
+        /** ExportedFieldEvent */
+        ExportedFieldEvent: {
+            /** Id */
+            id: number;
+            /** Field Id */
+            field_id: number;
+            /** Type */
+            type: string;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Amount */
+            amount: number;
+            /** Unit */
+            unit: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /** ExportedOAuthAccount */
         ExportedOAuthAccount: {
@@ -919,6 +991,83 @@ export interface components {
              * @description The field's first simulation job. Poll GET /jobs/{job_id}
              */
             job_id: string;
+        };
+        /** FieldEventCreate */
+        FieldEventCreate: {
+            type: components["schemas"]["EventType"];
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /**
+             * Amount
+             * @description Amount applied (mm or kg N/ha)
+             */
+            amount: number;
+        };
+        /** FieldEventCreated */
+        FieldEventCreated: {
+            /** Id */
+            id: number;
+            /** Field Id */
+            field_id: number;
+            type: components["schemas"]["EventType"];
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Amount */
+            amount: number;
+            /** Unit */
+            unit: string;
+            /** Created By Email */
+            created_by_email?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Job Id
+             * Format: uuid
+             * @description The simulation job queued after recording this action
+             */
+            job_id: string;
+        };
+        /** FieldEventDeleted */
+        FieldEventDeleted: {
+            /**
+             * Job Id
+             * Format: uuid
+             * @description The simulation job queued after removing this action
+             */
+            job_id: string;
+        };
+        /** FieldEventRead */
+        FieldEventRead: {
+            /** Id */
+            id: number;
+            /** Field Id */
+            field_id: number;
+            type: components["schemas"]["EventType"];
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Amount */
+            amount: number;
+            /** Unit */
+            unit: string;
+            /** Created By Email */
+            created_by_email?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /** FieldInfo */
         FieldInfo: {
@@ -1641,6 +1790,8 @@ export interface components {
             sessions: components["schemas"]["ExportedSession"][];
             /** Fields */
             fields: components["schemas"]["ExportedField"][];
+            /** Events */
+            events?: components["schemas"]["ExportedFieldEvent"][];
         };
         /** UserRead */
         UserRead: {
@@ -1940,6 +2091,104 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FieldRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_field_events_fields__field_id__events_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                field_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FieldEventRead"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_field_event_fields__field_id__events_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                field_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FieldEventCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FieldEventCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_field_event_fields__field_id__events__event_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                field_id: number;
+                event_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FieldEventDeleted"];
                 };
             };
             /** @description Validation Error */

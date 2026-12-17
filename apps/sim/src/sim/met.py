@@ -13,7 +13,7 @@ import dataclasses
 import datetime as dt
 import logging
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from os import PathLike
 from statistics import mean
 
@@ -45,6 +45,7 @@ def write_met(
     latitude: float,
     path: str | PathLike[str],
     longitude: float | None = None,
+    irrigation_by_date: Mapping[dt.date, float] | None = None,
 ) -> None:
     """Write the days as an APSIM .met file, from the first day to the last.
 
@@ -53,9 +54,19 @@ def write_met(
     longer gap, and ValueError when the days do not cover all 12 calendar
     months, because tav and amp need them (see tav_and_amp).
 
+    If `irrigation_by_date` is given, each date's irrigation (mm) is added to
+    `rain` after single-day gap filling so interpolation is never skewed.
+
     APSIM does not need the longitude, so it is written only when given.
     """
     complete_days = fill_single_missing_days(days)
+    if irrigation_by_date:
+        complete_days = [
+            dataclasses.replace(day, rain=day.rain + irrigation_by_date[day.date])
+            if day.date in irrigation_by_date
+            else day
+            for day in complete_days
+        ]
     tav, amp = tav_and_amp(complete_days)
 
     lines = ["[weather.met.weather]", f"latitude = {latitude:.2f}"]

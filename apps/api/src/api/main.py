@@ -12,6 +12,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from api import google_login
 from api.routers.auth import REFRESH_COOKIE_PATH, REFRESH_COOKIE_SECURE
 from api.routers.auth import router as auth_router
+from api.routers.events import router as events_router
 from api.routers.field_results import router as field_results_router
 from api.routers.fields import router as fields_router
 from api.routers.health import router as health_router
@@ -76,6 +77,7 @@ app.include_router(health_router)
 # Before fields_router, so /fields/join is not read as a field ID
 app.include_router(join_router)
 app.include_router(fields_router)
+app.include_router(events_router)
 app.include_router(field_results_router)
 app.include_router(satellite_router)
 app.include_router(jobs_router)

@@ -82,7 +82,7 @@ def test_a_presenter_moves_the_date_and_every_field_gets_a_queued_job(
     assert client.get("/settings/demo-date").json() == "2026-05-01"
     for field in fields:
         assert jobs_of(db, field) == 1
-        runs = current_job_runs(db, field.id, current_inputs_hash(field, NEW_DATE))
+        runs = current_job_runs(db, field.id, current_inputs_hash(db, field, NEW_DATE))
         # The ensemble job for the new date
         assert [run.season for run in runs] == list(ENSEMBLE_SEASONS)
         assert job_status(runs) == JobStatus.queued

@@ -433,6 +433,7 @@ def simulate_request(db: Session, runs: Sequence[SimulationRun]) -> dict[str, An
         # the ratings and alerts (api.crop.soils) read the soil the sim used.
         # A job queued without one gets the sim's default soil.
         "soil_profile": inputs.get("soil_profile"),
+        "events": inputs.get("events", []),
         "members": members(db, field.cell_id, runs),
     }
     body.update(sowing(inputs, field))

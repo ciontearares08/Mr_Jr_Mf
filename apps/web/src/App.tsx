@@ -30,6 +30,7 @@ import {
   NewField,
   FieldSettings,
   FieldTimeline,
+  FieldActions,
   FieldTrends,
   FieldTechnical,
 } from "./pages/fields/FieldExport";
@@ -103,6 +104,7 @@ export default function App() {
                 <Route index element={<GetField />} />
                 <Route path="settings" element={<FieldSettings />} />
                 <Route path="timeline" element={<FieldTimeline />} />
+                <Route path="actions" element={<FieldActions />} />
                 <Route path="trends" element={<FieldTrends />} />
                 <Route path="technical" element={<FieldTechnical />} />
               </Route>

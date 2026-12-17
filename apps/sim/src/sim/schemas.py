@@ -8,7 +8,7 @@ sowing date or sowing window works for all members.
 
 import datetime as dt
 from enum import StrEnum
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -30,15 +30,28 @@ class WeatherRow(BaseModel):
     rain: float | None = Field(description="Rain, mm")
 
 
-class Event(BaseModel):
-    """Something the farmer did on the field, with the columns of field_events.
-    Not used by APSIM yet: the model applies its own fertiliser.
-    """
+EVENT_UNITS = {
+    "irrigation": "mm",
+    "fertiliser": "kg N/ha",
+}
 
-    type: str = Field(min_length=1, description="For example fertiliser")
+
+class Event(BaseModel):
+    """A recorded agricultural action replayed by APSIM (FR-16, FR-17)."""
+
+    type: Literal["irrigation", "fertiliser"]
     date: dt.date
-    amount: float | None = None
-    unit: str | None = Field(default=None, description="For example kg N/ha")
+    amount: float = Field(gt=0)
+    unit: str = Field(description="mm for irrigation, kg N/ha for fertiliser")
+
+    @model_validator(mode="after")
+    def unit_matches_type(self) -> Self:
+        expected = EVENT_UNITS[self.type]
+        if self.unit != expected:
+            raise ValueError(
+                f"Unit for {self.type} must be {expected!r}, not {self.unit!r}"
+            )
+        return self
 
 
 class SowingWindow(BaseModel):

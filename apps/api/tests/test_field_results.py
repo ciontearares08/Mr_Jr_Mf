@@ -796,7 +796,7 @@ def later(hours: int) -> dt.datetime:
 
 def hash_for(db: Session, field_id: int, demo_date: dt.date) -> str:
     """The inputs_hash of a job queued for the field on this demo date."""
-    return current_inputs_hash(db.get(Field, field_id), demo_date)
+    return current_inputs_hash(db, db.get(Field, field_id), demo_date)
 
 
 def test_no_pending_job_when_the_newest_job_is_shown(

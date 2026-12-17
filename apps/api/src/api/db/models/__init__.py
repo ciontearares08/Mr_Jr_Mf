@@ -2,6 +2,7 @@ from api.db.models.app_setting import AppSetting
 from api.db.models.auth_session import AuthSession
 from api.db.models.field import Field
 from api.db.models.field_allowed_email import FieldAllowedEmail
+from api.db.models.field_event import EventType, FieldEvent
 from api.db.models.field_join_code import FieldJoinCode
 from api.db.models.field_member import FieldMember, FieldRole
 from api.db.models.oauth_account import OAuthAccount
@@ -13,8 +14,10 @@ from api.db.models.weather_daily import WeatherDaily
 __all__ = [
     "AppSetting",
     "AuthSession",
+    "EventType",
     "Field",
     "FieldAllowedEmail",
+    "FieldEvent",
     "FieldJoinCode",
     "FieldMember",
     "FieldRole",

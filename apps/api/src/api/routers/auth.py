@@ -47,6 +47,7 @@ from api.auth import email_verification
 from api.db.models.auth_session import AuthSession
 from api.db.models.field import Field
 from api.db.models.field_allowed_email import FieldAllowedEmail
+from api.db.models.field_event import FieldEvent
 from api.db.models.field_member import FieldMember, FieldRole
 from api.db.models.oauth_account import OAuthAccount
 from api.db.models.user import User
@@ -60,6 +61,7 @@ from api.schemas.user import (
     EmailChange,
     ExportedAllowedEmail,
     ExportedField,
+    ExportedFieldEvent,
     ExportedOAuthAccount,
     ExportedSession,
     PasswordChange,
@@ -741,6 +743,12 @@ def export_current_user_data(
         for field, member in field_rows
     ]
 
+    event_rows = db.scalars(
+        select(FieldEvent)
+        .where(FieldEvent.created_by == user.id)
+        .order_by(FieldEvent.date.asc(), FieldEvent.id.asc())
+    ).all()
+
     return UserDataExport(
         exported_at=now,
         user=UserRead.model_validate(user),
@@ -758,6 +766,18 @@ def export_current_user_data(
             for row in session_rows
         ],
         fields=exported_fields,
+        events=[
+            ExportedFieldEvent(
+                id=row.id,
+                field_id=row.field_id,
+                type=row.type,
+                date=row.date,
+                amount=float(row.amount),
+                unit=row.unit,
+                created_at=row.created_at,
+            )
+            for row in event_rows
+        ],
     )
 
 

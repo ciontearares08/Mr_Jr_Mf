@@ -70,7 +70,7 @@ def move_demo_date(body: DemoDateUpdate, user: CurrentUser, db: DbSession) -> da
     if setting is None:
         raise DemoDateMissingError
     setting.demo_date = body.demo_date
-    fields = db.scalars(select(Field).order_by(Field.id)).all()
+    fields = db.scalars(select(Field).order_by(Field.id).with_for_update()).all()
     for field in fields:
         queue_field_job(db, field, body.demo_date)
     db.commit()
