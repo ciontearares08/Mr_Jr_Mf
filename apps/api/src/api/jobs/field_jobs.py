@@ -7,19 +7,23 @@ and logging an action (S6-36) will queue a new job the same way.
 import datetime as dt
 import uuid
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from api.db.models.field import Field
+from api.db.models.field_event import FieldEvent
 from api.jobs.queue import job_hash, queue_job
 from api.results import RESULTS_VERSION
 from api.weather.ensemble import ENSEMBLE_SEASONS
 
 
-def job_inputs(field: Field, demo_date: dt.date) -> dict[str, object]:
+def job_inputs(db: Session, field: Field, demo_date: dt.date) -> dict[str, object]:
     """Return everything a job of this field depends on.
 
-    The worker reads the sowing date or window from here, and the run history
-    shows the demo date. A change to any of them queues a new job.
+    The worker reads the sowing date or window, soil profile and logged events
+    from here, and the run history shows the demo date. A change to any of them
+    queues a new job. Only events on or before `demo_date` are included so
+    moving the demo date backward reuses the earlier job cleanly.
     """
     # results_version is in the hash too, so a newer sim output runs again
     # instead of reusing an old finished job
@@ -36,6 +40,22 @@ def job_inputs(field: Field, demo_date: dt.date) -> dict[str, object]:
         }
     if field.soil_profile is not None:
         inputs["soil_profile"] = field.soil_profile
+
+    event_rows = db.scalars(
+        select(FieldEvent)
+        .where(FieldEvent.field_id == field.id, FieldEvent.date <= demo_date)
+        .order_by(FieldEvent.date.asc(), FieldEvent.type.asc(), FieldEvent.amount.asc())
+    ).all()
+    if event_rows:
+        inputs["events"] = [
+            {
+                "type": row.type,
+                "date": row.date,
+                "amount": float(round(row.amount, 2)),
+                "unit": row.unit,
+            }
+            for row in event_rows
+        ]
     return inputs
 
 
@@ -49,13 +69,13 @@ def queue_field_job(db: Session, field: Field, demo_date: dt.date) -> uuid.UUID:
     If a queued, running or finished job has the same inputs, its id comes
     back and nothing is queued (see api.jobs.queue).
     """
-    return queue_job(db, field.id, ENSEMBLE_SEASONS, job_inputs(field, demo_date))
+    return queue_job(db, field.id, ENSEMBLE_SEASONS, job_inputs(db, field, demo_date))
 
 
-def current_inputs_hash(field: Field, demo_date: dt.date) -> str:
+def current_inputs_hash(db: Session, field: Field, demo_date: dt.date) -> str:
     """Return the inputs_hash that a job queued for the field now gets.
 
     The pages use it to find the field's current job (see
     api.jobs.status.current_job_runs).
     """
-    return job_hash(job_inputs(field, demo_date), ENSEMBLE_SEASONS)
+    return job_hash(job_inputs(db, field, demo_date), ENSEMBLE_SEASONS)

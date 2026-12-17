@@ -11,6 +11,8 @@ import logging
 import tempfile
 import threading
 import time
+from collections import defaultdict
+from collections.abc import Sequence
 from pathlib import Path
 
 import pandas as pd
@@ -54,6 +56,14 @@ def run_members(request: SimulateRequest) -> list[MemberResult]:
     else:
         window = (request.sowing_window.start, request.sowing_window.end)
 
+    irrigation_by_date: dict[dt.date, float] = defaultdict(float)
+    fertiliser_events: list[tuple[dt.date, float]] = []
+    for event in request.events:
+        if event.type == "irrigation":
+            irrigation_by_date[event.date] += event.amount
+        elif event.type == "fertiliser":
+            fertiliser_events.append((event.date, event.amount))
+
     # The .met files only live as long as this request
     with tempfile.TemporaryDirectory() as temp_dir:
         met_paths: dict[str, Path] = {}
@@ -66,6 +76,7 @@ def run_members(request: SimulateRequest) -> list[MemberResult]:
                     latitude=request.latitude,
                     path=path,
                     longitude=request.longitude,
+                    irrigation_by_date=irrigation_by_date or None,
                 )
             # WeatherGapError (a gap of more than one day) is a ValueError
             except ValueError as error:
@@ -88,7 +99,11 @@ def run_members(request: SimulateRequest) -> list[MemberResult]:
                 # Started inside the lock: waiting for another ensemble is not run time
                 started = time.perf_counter()
                 seasons = _run_or_fail_all(
-                    met_paths, request.sowing_date, window, request.soil_profile
+                    met_paths,
+                    request.sowing_date,
+                    window,
+                    request.soil_profile,
+                    fertiliser_events=fertiliser_events,
                 )
             finally:
                 _one_ensemble_at_a_time.release()
@@ -105,6 +120,7 @@ def _run_or_fail_all(
     sowing_date: dt.date | None,
     sowing_window: tuple[dt.date, dt.date] | None,
     soil_profile: str | None,
+    fertiliser_events: Sequence[tuple[dt.date, float]] = (),
 ) -> dict[str, SeasonResult | Exception]:
     """Run the seasons. If APSIM itself fails, every season gets that error."""
     if not met_paths:
@@ -117,6 +133,7 @@ def _run_or_fail_all(
             sowing_date=sowing_date,
             sowing_window=sowing_window,
             soil_profile=soil_profile,
+            fertiliser_events=fertiliser_events,
         )
     except Exception as error:
         logger.exception("APSIM did not run the ensemble")

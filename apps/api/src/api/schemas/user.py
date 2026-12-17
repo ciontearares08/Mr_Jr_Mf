@@ -105,6 +105,16 @@ class ExportedField(BaseModel):
     allowed_emails: list[ExportedAllowedEmail] | None = None
 
 
+class ExportedFieldEvent(BaseModel):
+    id: int
+    field_id: int
+    type: str
+    date: date
+    amount: float
+    unit: str
+    created_at: datetime
+
+
 class UserDataExport(BaseModel):
     """Portable copy of the user's personal data (GDPR Art. 15 & Art. 20)."""
 
@@ -113,6 +123,7 @@ class UserDataExport(BaseModel):
     oauth_accounts: list[ExportedOAuthAccount]
     sessions: list[ExportedSession]
     fields: list[ExportedField]
+    events: list[ExportedFieldEvent] = Field(default_factory=list)
 
 
 class AuthProviders(BaseModel):

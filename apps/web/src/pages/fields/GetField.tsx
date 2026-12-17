@@ -1,4 +1,5 @@
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
+import { buttonVariants } from "@/components/ui/button";
 import { useFieldResults } from "@/hooks/useFieldResults";
 import { useFieldRoute } from "@/hooks/useFieldRoute";
 import { getOverviewPage } from "@/services/fieldData";
@@ -37,20 +38,30 @@ export default function GetField() {
   return (
     <section className="space-y-6">
       {ready ? (
-        <div>
-          <h1 className="text-3xl font-bold text-primary">Field Overview</h1>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h1 className="text-3xl font-bold text-primary">Field Overview</h1>
 
-          {ready.data.overview.summary?.text && (
-            <p className="mt-2 text-base text-muted-foreground">
-              {ready.data.overview.summary.text}
+            {ready.data.overview.summary?.text && (
+              <p className="mt-2 text-base text-muted-foreground">
+                {ready.data.overview.summary.text}
+              </p>
+            )}
+
+            <p className="mt-2 text-sm text-muted-foreground">
+              As of {formatDate(ready.data.overview.as_of)} · Last simulated{" "}
+              {formatMoment(ready.data.overview.stage.updated_at)}{" "}
+              {ready.data.overview.stage.stale && <StaleBadge />}
             </p>
+          </div>
+          {id && (
+            <Link
+              to={`/fields/${encodeURIComponent(id)}/actions`}
+              className={buttonVariants({ variant: "outline", size: "sm" })}
+            >
+              Actions
+            </Link>
           )}
-
-          <p className="mt-2 text-sm text-muted-foreground">
-            As of {formatDate(ready.data.overview.as_of)} · Last simulated{" "}
-            {formatMoment(ready.data.overview.stage.updated_at)}{" "}
-            {ready.data.overview.stage.stale && <StaleBadge />}
-          </p>
         </div>
       ) : (
         <h1 className="text-3xl font-bold text-primary">Field Overview</h1>

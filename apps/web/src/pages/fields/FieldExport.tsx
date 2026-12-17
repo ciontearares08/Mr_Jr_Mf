@@ -4,6 +4,7 @@ import JoinField from "./JoinField";
 import NewField from "./NewField";
 import FieldSettings from "./FieldSettings";
 import FieldTimeline from "./FieldTimeline";
+import FieldActions from "./FieldActions";
 import FieldTrends from "./FieldTrends";
 import FieldTechnical from "./FieldTechnical";
 
@@ -14,6 +15,7 @@ export {
   NewField,
   FieldSettings,
   FieldTimeline,
+  FieldActions,
   FieldTrends,
   FieldTechnical,
 };

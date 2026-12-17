@@ -7,7 +7,8 @@ import shutil
 import sqlite3
 import subprocess
 import tempfile
-from collections.abc import Mapping
+from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,8 +21,58 @@ MODEL_PATH = Path(__file__).resolve().parents[2] / "models" / "wheat.apsimx"
 RUN_TIMEOUT_SECONDS = 300
 # The manager in wheat.apsimx that sows the crop
 SOWING_RULE = "Sow using a variable rule"
+FERTILISE_SOWING_RULE = "Fertilise at sowing"
+FERTILISE_SPRING_RULE = "Fertilise in spring"
+LOGGED_FERTILISER_RULE = "Logged fertiliser"
+SOWING_FERTILISER_WINDOW_DAYS = 7
 # MessageType of an error in APSIM's _Messages table (1 is a warning)
 APSIM_ERROR = 0
+
+LOGGED_FERTILISER_CODE = [
+    "using Models.Core;",
+    "using Models.Soils;",
+    "using System;",
+    "using System.Collections.Generic;",
+    "using System.Globalization;",
+    "",
+    "namespace Models",
+    "{",
+    "    [Serializable]",
+    "    public class Script : Model",
+    "    {",
+    "        [Link] Clock Clock;",
+    "        [Link] Fertiliser Fertiliser;",
+    "",
+    '        [Description("Schedule of ISO dates and kg N/ha amounts (YYYY-MM-DD:amount;...)")]',
+    "        public string Schedule { get; set; }",
+    "",
+    "        private Dictionary<DateTime, double> amounts = new Dictionary<DateTime, double>();",
+    "",
+    '        [EventSubscribe("StartOfSimulation")]',
+    "        private void OnStartOfSimulation(object sender, EventArgs e)",
+    "        {",
+    "            amounts.Clear();",
+    "            if (string.IsNullOrWhiteSpace(Schedule)) return;",
+    "            foreach (var entry in Schedule.Split(';'))",
+    "            {",
+    "                var parts = entry.Split(':');",
+    "                if (parts.Length != 2) continue;",
+    '                var day = DateTime.ParseExact(parts[0].Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture);',
+    "                var amt = double.Parse(parts[1].Trim(), CultureInfo.InvariantCulture);",
+    "                if (amounts.ContainsKey(day)) amounts[day] += amt;",
+    "                else amounts[day] = amt;",
+    "            }",
+    "        }",
+    "",
+    '        [EventSubscribe("DoManagement")]',
+    "        private void OnDoManagement(object sender, EventArgs e)",
+    "        {",
+    "            if (amounts.TryGetValue(Clock.Today.Date, out double amt) && amt > 0)",
+    '                Fertiliser.Apply(amount: amt, type: "NO3N");',
+    "        }",
+    "    }",
+    "}",
+]
 
 COLUMNS = {
     "Clock.Today": "date",
@@ -89,6 +140,7 @@ def run_season(
     sowing_window: tuple[dt.date, dt.date] | None = None,
     model_path: str | Path = MODEL_PATH,
     soil_profile: str | None = None,
+    fertiliser_events: Sequence[tuple[dt.date, float]] = (),
 ) -> SeasonResult:
     """Run one wheat season and return one row per day, from sowing to harvest ripe.
 
@@ -106,6 +158,7 @@ def run_season(
         sowing_window=sowing_window,
         model_path=model_path,
         soil_profile=soil_profile,
+        fertiliser_events=fertiliser_events,
     )["season"]
     if isinstance(result, Exception):
         raise result
@@ -118,6 +171,7 @@ def run_seasons(
     sowing_window: tuple[dt.date, dt.date] | None = None,
     model_path: str | Path = MODEL_PATH,
     soil_profile: str | None = None,
+    fertiliser_events: Sequence[tuple[dt.date, float]] = (),
 ) -> dict[str, SeasonResult | Exception]:
     """Run one wheat season per weather file, all in one APSIM process.
 
@@ -148,7 +202,12 @@ def run_seasons(
     for number, (name, weather_path) in enumerate(weather_paths.items()):
         try:
             simulation = _simulation_for(
-                template, weather_path, start, end, sowing_date
+                template,
+                weather_path,
+                start,
+                end,
+                sowing_date,
+                fertiliser_events=fertiliser_events,
             )
         except (FileNotFoundError, ValueError) as error:
             results[name] = error
@@ -174,6 +233,7 @@ def _simulation_for(
     start: dt.date,
     end: dt.date,
     sowing_date: dt.date | None,
+    fertiliser_events: Sequence[tuple[dt.date, float]] = (),
 ) -> dict:
     """Return a copy of the template's simulation node set up for one weather file."""
     weather_path = Path(weather_path).resolve()
@@ -195,6 +255,8 @@ def _simulation_for(
         sowing=(start, end),
         fixed_date=sowing_date is not None,
     )
+    if fertiliser_events:
+        _apply_fertiliser_events(simulation, fertiliser_events, sowing=(start, end))
     return simulation
 
 
@@ -392,6 +454,66 @@ def _set_inputs(
 
     for value in node.values():
         _set_inputs(value, weather_path, clock, sowing, fixed_date)
+
+
+def _apply_fertiliser_events(
+    simulation: dict,
+    fertiliser_events: Sequence[tuple[dt.date, float]],
+    sowing: tuple[dt.date, dt.date],
+) -> None:
+    """Inject a single `Logged fertiliser` manager and adjust default rules.
+
+    Modelling assumptions:
+    - If any logged fertiliser event falls on or after 1 February (spring
+      season), the model's default `Fertilise in spring` (150 kg N/ha on
+      20 March) is disabled so the farmer's recorded spring applications
+      replace rather than double-count it.
+    - If any logged fertiliser event falls within SOWING_FERTILISER_WINDOW_DAYS
+      of the sowing date/window, `Fertilise at sowing` (20 kg N/ha) is disabled.
+    - Duplicate dates are summed into one ISO schedule string (`YYYY-MM-DD:amt`).
+    """
+    totals_by_date: dict[dt.date, float] = defaultdict(float)
+    for event_date, amount in fertiliser_events:
+        totals_by_date[event_date] += amount
+
+    has_spring_event = any(2 <= d.month <= 8 for d in totals_by_date)
+    sowing_min = sowing[0] - dt.timedelta(days=SOWING_FERTILISER_WINDOW_DAYS)
+    sowing_max = sowing[1] + dt.timedelta(days=SOWING_FERTILISER_WINDOW_DAYS)
+    has_sowing_event = any(sowing_min <= d <= sowing_max for d in totals_by_date)
+
+    schedule = ";".join(
+        f"{day.isoformat()}:{amount:.2f}"
+        for day, amount in sorted(totals_by_date.items())
+    )
+    manager_node = {
+        "$type": "Models.Manager, Models",
+        "CodeArray": LOGGED_FERTILISER_CODE,
+        "Parameters": [{"Key": "Schedule", "Value": schedule}],
+        "Name": LOGGED_FERTILISER_RULE,
+        "ResourceName": None,
+        "Children": [],
+        "Enabled": True,
+        "ReadOnly": False,
+    }
+
+    field_zone = next(
+        (
+            child
+            for child in simulation.get("Children", [])
+            if child.get("$type", "").startswith("Models.Core.Zone,")
+        ),
+        None,
+    )
+    if field_zone is None:
+        raise ApsimError("The model has no Field zone node.")
+
+    for child in field_zone.get("Children", []):
+        if has_spring_event and child.get("Name") == FERTILISE_SPRING_RULE:
+            child["Enabled"] = False
+        if has_sowing_event and child.get("Name") == FERTILISE_SOWING_RULE:
+            child["Enabled"] = False
+
+    field_zone.setdefault("Children", []).append(manager_node)
 
 
 def _rename_columns(report: pd.DataFrame) -> pd.DataFrame:

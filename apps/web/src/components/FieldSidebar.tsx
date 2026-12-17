@@ -3,6 +3,7 @@ import { NavLink } from "react-router-dom";
 import {
   CalendarRange,
   ChartLine,
+  ClipboardList,
   LayoutGrid,
   PanelLeftClose,
   PanelLeftOpen,
@@ -23,6 +24,7 @@ const GROUPS: Link[][] = [
   [
     { to: "", label: "Overview", icon: LayoutGrid, end: true },
     { to: "timeline", label: "Stage timeline", icon: CalendarRange },
+    { to: "actions", label: "Actions", icon: ClipboardList },
     { to: "trends", label: "Trends", icon: ChartLine },
   ],
   [
