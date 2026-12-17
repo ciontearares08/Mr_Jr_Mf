@@ -31,6 +31,8 @@ services:
       REFRESH_COOKIE_SECURE: ${REFRESH_COOKIE_SECURE:-true}
       # The admin (the presenter) can view every field. Off for a real deployment.
       DEMO_MODE: ${DEMO_MODE:-true}
+      # The LLM health summary (S6-13). Empty: the page shows the template.
+      SUMMARY_LLM_MODEL: ${SUMMARY_LLM_MODEL:-}
 
     ports:
       - "8000:8000"
@@ -65,6 +67,8 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://postgres:postgres@db:5432/agriculture
       SIM_URL: http://sim:8001
+      SUMMARY_LLM_MODEL: ${SUMMARY_LLM_MODEL:-}
+      SUMMARY_LLM_URL: ${SUMMARY_LLM_URL:-http://llm:8080}
 
     depends_on:
       db:
@@ -133,6 +137,22 @@ services:
 
     ports:
       - "5173:5173"
+
+  # The LLM for the health summary (S6-13). Optional, start it with
+  #   docker compose --profile llm up
+  # and set SUMMARY_LLM_MODEL in .env. It reads the GGUF file from
+  # LLM_MODELS_DIR. It runs on CPU, so a summary takes some seconds.
+  llm:
+    profiles: [llm]
+    build:
+      context: deploy/llm
+    volumes:
+      - ${LLM_MODELS_DIR:-~/models}:/models:ro
+    environment:
+      LLAMA_ARG_MODEL: /models/${LLM_MODEL_FILE:-Qwen3.5-2B-Q8_0.gguf}
+      LLAMA_ARG_ALIAS: ${SUMMARY_LLM_MODEL:-qwen}
+    ports:
+      - "8080:8080"
 
   db:
     image: postgis/postgis:17-3.5

@@ -225,9 +225,28 @@ To turn the downloads off again, deploy with `SENTINEL2=off bash deploy/gcp/depl
 
 Locally, put the same two values in `.env` as `COPERNICUS_CLIENT_ID` and `COPERNICUS_CLIENT_SECRET`.
 
+## Health summary LLM
+
+The summary at the top of the overview page (S6-13) can come from a small LLM. Without one, the page shows the template text. The team has not chosen the model yet. [RESULTS.md](apps/api/scripts/summary_bench/RESULTS.md) compares Qwen, LFM and Gemma.
+
+The page never waits for the LLM. It shows a stored LLM text for the same facts, or else the template, and it queues the new facts. The worker then asks the LLM and keeps the text only if it passes the checks in `api.summary.checks`.
+
+`llm.sh` deploys the LLM as the private Cloud Run service `agri-llm`. It runs llama-server on CPU and reads the model file from a Cloud Storage bucket. The first run uploads the file from `~/models`, which is 2 to 3.3 GB. To use a model, or to switch to another one, run one of these:
+
+```bash
+bash deploy/gcp/llm.sh qwen
+bash deploy/gcp/llm.sh lfm
+bash deploy/gcp/llm.sh gemma
+```
+
+The service scales to zero, so it costs nothing while nobody opens an overview page. After a cold start, the first summary can take a minute. `deploy.sh` keeps the model that `llm.sh` chose. To show the template text only, deploy with `SUMMARY=off bash deploy/gcp/deploy.sh`.
+
+Locally, put the GGUF files in `~/models`, set `SUMMARY_LLM_MODEL` and `LLM_MODEL_FILE` in `.env` (see `example.env`), and run `docker compose --profile llm up`.
+
 ## Security in short
 
 - Each part runs as its own service account with only its own roles. The sim has no roles, and only the worker may call it.
+- The LLM service may only read its model bucket, and only the worker may call it.
 - Only the migrations connect to the database as `postgres`. The site, the worker and the demo seed connect as `agri_app`, which can read and write rows but cannot change tables, create users or install extensions. The `agri-db-user` job in `deploy.sh` keeps its rights up to date after each migration, and sends Postgres only a SCRAM hash of its password, never the password itself.
 - The base images are pinned by digest and uv by version, so a build always starts from the same files. Dependabot opens a pull request each month when a base image or a GitHub Action has a new version.
 - The database has no authorized networks, accepts only encrypted connections, and has deletion protection.

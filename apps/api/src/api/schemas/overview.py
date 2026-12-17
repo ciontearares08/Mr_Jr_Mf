@@ -195,7 +195,7 @@ class Overview(BaseModel):
     )
     alerts: Alerts
     summary: HealthSummary | None = Field(
-        description="None until the health summary exists (S9-05)"
+        description="The template text, or the LLM text once the worker wrote it (S6-13)"
     )
     satellite: Satellite | None = Field(description="None until S6-37")
     pending_job: PendingJob | None = Field(

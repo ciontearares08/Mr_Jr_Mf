@@ -12,6 +12,8 @@
 # SENTINEL2=off bash deploy/gcp/deploy.sh deploys without them.
 # Demo mode is on: the admin can view every field. For a real deployment,
 # DEMO_MODE=false bash deploy/gcp/deploy.sh turns it off.
+# The LLM health summary is on when llm.sh has deployed the LLM service.
+# SUMMARY=off bash deploy/gcp/deploy.sh shows the template text only.
 #
 # The images are built by Cloud Build, so nothing is built or pushed from your
 # machine. Each deploy tags the images with the current git commit.
@@ -104,6 +106,27 @@ gcloud run services add-iam-policy-binding "${SIM_SERVICE}" \
     --region="${REGION}" \
     --member="serviceAccount:${WORKER_SA}" \
     --role=roles/run.invoker >/dev/null
+
+# The LLM health summary (S6-13), once llm.sh has deployed the LLM service.
+# The model name is the service's LLAMA_ARG_ALIAS, so llm.sh can switch the
+# model without a new deploy of the site. SUMMARY=off shows the template only.
+summary_site_env=""
+summary_worker_env=""
+LLM_URL="$(gcloud run services describe "${LLM_SERVICE}" --region="${REGION}" \
+    --format='value(status.url)' 2>/dev/null || true)"
+if [[ "${SUMMARY:-on}" == "off" ]]; then
+    echo "   Health summary: template only (SUMMARY=off)"
+elif [[ -n "${LLM_URL}" ]]; then
+    LLM_MODEL="$(gcloud run services describe "${LLM_SERVICE}" --region="${REGION}" --format=json |
+        python3 -c 'import json, sys
+env = json.load(sys.stdin)["spec"]["template"]["spec"]["containers"][0].get("env", [])
+print(next((e["value"] for e in env if e["name"] == "LLAMA_ARG_ALIAS"), ""))')"
+    echo "   Health summary by ${LLM_MODEL} at ${LLM_URL}"
+    summary_site_env=",SUMMARY_LLM_MODEL=${LLM_MODEL}"
+    summary_worker_env=",SUMMARY_LLM_MODEL=${LLM_MODEL},SUMMARY_LLM_URL=${LLM_URL},SUMMARY_LLM_ID_TOKEN=true"
+else
+    echo "   Health summary: template only (run llm.sh to add the LLM)"
+fi
 
 echo "4. The site: the web app, and the API under /api"
 # Cloud SQL's smallest machine allows about 25 connections, and Cloud SQL keeps
@@ -206,7 +229,7 @@ gcloud run deploy "${API_SERVICE}" \
     --allow-unauthenticated \
     --set-cloudsql-instances="${SQL_CONNECTION}" \
     --set-secrets="${site_secrets}" \
-    --set-env-vars="${site_env}" \
+    --set-env-vars="${site_env}${summary_site_env}" \
     --memory=512Mi \
     --min-instances=0 \
     --max-instances=2
@@ -220,7 +243,7 @@ gcloud run worker-pools deploy "${WORKER_POOL}" \
     --service-account="${WORKER_SA}" \
     --set-cloudsql-instances="${SQL_CONNECTION}" \
     --set-secrets="DATABASE_URL=${SECRET_DATABASE_URL_APP}:latest" \
-    --set-env-vars="SIM_URL=${SIM_URL},SIM_ID_TOKEN=true,DB_POOL_SIZE=2,DB_MAX_OVERFLOW=1" \
+    --set-env-vars="SIM_URL=${SIM_URL},SIM_ID_TOKEN=true,DB_POOL_SIZE=2,DB_MAX_OVERFLOW=1${summary_worker_env}" \
     --command=python \
     --args=-m,api.jobs.worker \
     --instances=1

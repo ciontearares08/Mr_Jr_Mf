@@ -315,7 +315,7 @@ def test_overview_with_one_run(
 
     # Moist soil, no waterlogging and no sensitive stage before 29 March
     assert data["alerts"]["items"] == []
-    assert data["summary"] is None
+    assert data["summary"]["source"] == "template"
     assert data["satellite"] is None
     # No weather is stored for this field's cell
     assert data["weather"] is None
