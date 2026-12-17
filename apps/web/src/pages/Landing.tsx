@@ -1,4 +1,5 @@
-import { Link, Navigate } from "react-router-dom";
+import { Link } from "react-router-dom";
+import RedirectAfterLogin from "@/components/RedirectAfterLogin";
 import { buttonVariants } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
@@ -15,7 +16,7 @@ export default function Landing() {
   }
 
   if (user.status === "signed_in") {
-    return <Navigate to="/fields" replace />;
+    return <RedirectAfterLogin from={undefined} />;
   }
 
   return (

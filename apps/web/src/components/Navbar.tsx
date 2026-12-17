@@ -49,8 +49,9 @@ export default function Navbar() {
             fieldId === null ? "gap-3" : "gap-2 sm:gap-3",
           )}
         >
+          {/* The landing page sends a signed-in user on, like a login */}
           <Link
-            to={user.status === "signed_in" ? "/fields" : "/"}
+            to="/"
             className="inline-flex shrink-0 items-center gap-2 text-lg font-bold whitespace-nowrap text-primary"
           >
             <Sprout className="size-5" aria-hidden="true" />

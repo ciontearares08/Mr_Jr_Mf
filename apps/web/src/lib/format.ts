@@ -42,3 +42,9 @@ export function formatMoment(moment: string): string {
     minute: "2-digit",
   });
 }
+
+// The API sends the yield in kg/ha. The cards show t/ha with one decimal,
+// for example 7400 -> "7.4 t/ha".
+export function formatYield(kgPerHa: number): string {
+  return `${(kgPerHa / 1000).toFixed(1)} t/ha`;
+}

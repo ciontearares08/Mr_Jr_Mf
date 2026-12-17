@@ -303,12 +303,17 @@ def sowing(field: Field, job: FinishedJob, demo_date: dt.date) -> Sowing:
     )
 
 
+# How far back the weather card looks for a day when the demo date has none
+WEATHER_FALLBACK_DAYS = dt.timedelta(days=7)
+
+
 def weather_on(db: DbSession, cell_id: str | None, date: dt.date) -> Weather | None:
     """The weather card: DMI's stored day for the field's cell.
 
     When data for `date` is missing, falls back to the latest stored complete
-    day on or before `date` and marks it stale so the UI can show the last
-    successful update (NFR-02).
+    day in the WEATHER_FALLBACK_DAYS before it, and marks it stale, so the
+    card can show the last successful update (NFR-02). Older weather says
+    nothing about today, so then there is no card.
     """
     if cell_id is None:
         return None
@@ -324,6 +329,7 @@ def weather_on(db: DbSession, cell_id: str | None, date: dt.date) -> Weather | N
             .where(
                 WeatherDaily.cell_id == cell_id,
                 WeatherDaily.date < date,
+                WeatherDaily.date >= date - WEATHER_FALLBACK_DAYS,
                 WeatherDaily.maxt.is_not(None),
                 WeatherDaily.mint.is_not(None),
                 WeatherDaily.rain.is_not(None),

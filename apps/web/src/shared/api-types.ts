@@ -1344,7 +1344,7 @@ export interface components {
         SatelliteSeries: {
             /**
              * Updated At
-             * @description When the latest stored Sentinel-2 observation was fetched
+             * @description When the newest Sentinel-2 day of the field was downloaded, cloudy days included
              */
             updated_at?: string | null;
             /**

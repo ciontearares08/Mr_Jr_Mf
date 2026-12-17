@@ -106,7 +106,7 @@ export default function FieldList() {
         <div className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">
           {loaded.canCreate
             ? "You have no fields yet. Make a new field, or join one with an invite code."
-            : "You have no fields yet. Join one with an invite code, or confirm your email to make your own."}
+            : "You have no fields yet. Confirm your email first. Then you can make a field or join one with an invite code."}
         </div>
       )}
 

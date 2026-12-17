@@ -537,6 +537,27 @@ def test_overview_falls_back_to_the_last_stored_weather_day(
     assert weather["temp_c"] == 5.0
 
 
+def test_overview_has_no_weather_when_the_last_day_is_too_old(
+    client: TestClient, db: Session, field_id: int, owner: dict[str, str]
+) -> None:
+    add_run(db, field_id, uuid.uuid4())
+    cell_id = overview(client, field_id, owner)["field"]["cell_id"]
+    # 8 days before the demo date: older than WEATHER_FALLBACK_DAYS
+    db.add(
+        WeatherDaily(
+            cell_id=cell_id,
+            date=DEMO_DATE - dt.timedelta(days=8),
+            maxt=8.0,
+            mint=2.0,
+            rain=0.0,
+            radn=8.0,
+        )
+    )
+    db.flush()
+
+    assert overview(client, field_id, owner)["weather"] is None
+
+
 def test_a_job_for_another_demo_date_is_stale(
     client: TestClient, db: Session, field_id: int, owner: dict[str, str]
 ) -> None:

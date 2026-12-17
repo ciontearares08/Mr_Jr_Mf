@@ -87,6 +87,13 @@ function computeAxis(stages: TimelineStage[], asOf: string) {
   return { startMs, endMs, toPct, months };
 }
 
+// The legend shows one bar per status, in the same colors as the rows
+const LEGEND_STATUSES: TimelineStage["status"][] = [
+  "past",
+  "current",
+  "upcoming",
+];
+
 function statusStyle(status: TimelineStage["status"]) {
   switch (status) {
     case "past":
@@ -112,7 +119,8 @@ function statusStyle(status: TimelineStage["status"]) {
         dot: "border border-muted-foreground/60 bg-background",
         bar: "bg-sky-500/20 border-sky-600/50 dark:border-sky-400/50",
         medianDot: "bg-sky-600 dark:bg-sky-400",
-        badge: "bg-background text-muted-foreground border-dashed border-border",
+        badge:
+          "bg-background text-muted-foreground border-dashed border-border",
       };
   }
 }
@@ -121,12 +129,14 @@ function StageRow({
   stage,
   toPct,
   months,
+  asOfPct,
   expanded,
   onToggle,
 }: {
   stage: TimelineStage;
   toPct: (iso: string) => number;
   months: MonthTick[];
+  asOfPct: number | null;
   expanded: boolean;
   onToggle: () => void;
 }) {
@@ -155,10 +165,7 @@ function StageRow({
       >
         {/* Left: compact stage label */}
         <div className="flex min-w-0 items-center gap-2">
-          <span
-            className="text-muted-foreground"
-            aria-hidden="true"
-          >
+          <span className="text-muted-foreground" aria-hidden="true">
             {expanded ? (
               <ChevronDown className="size-3.5 shrink-0" />
             ) : (
@@ -194,6 +201,16 @@ function StageRow({
             />
           ))}
 
+          {/* The demo date. Each row draws its own piece, so the line stops at
+              an open details drawer. On a wide screen it also covers the row
+              padding (py-2), so the pieces join into one line. */}
+          {asOfPct !== null && (
+            <div
+              style={{ left: `${asOfPct}%` }}
+              className="pointer-events-none absolute top-0 bottom-0 z-10 w-0.5 -translate-x-1/2 bg-amber-500/80 md:-top-2 md:-bottom-2"
+            />
+          )}
+
           {/* Range bar (only when min !== max) */}
           {!isPoint && (
             <div
@@ -228,9 +245,7 @@ function StageRow({
       {expanded && (
         <div className="border-t border-border/60 bg-muted/25 px-4 py-3 text-xs md:pl-10">
           <div className="flex flex-wrap items-center gap-2">
-            <span
-              className={`rounded-full border px-2 py-0.5 ${style.badge}`}
-            >
+            <span className={`rounded-full border px-2 py-0.5 ${style.badge}`}>
               {style.label}
             </span>
             <span className="rounded bg-muted px-2 py-0.5 font-mono text-muted-foreground">
@@ -238,7 +253,7 @@ function StageRow({
             </span>
             <span className="rounded bg-muted px-2 py-0.5 text-muted-foreground">
               {stage.basis === "simulated_observed"
-                ? "Simulated observed"
+                ? "Reached in every run"
                 : "Predicted"}
             </span>
             {stage.runs_total > 1 && (
@@ -370,18 +385,17 @@ export default function FieldTimeline() {
               {/* Compact legend & expand-all toolbar */}
               <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
                 <div className="flex flex-wrap items-center gap-3">
-                  <span className="inline-flex items-center gap-1.5">
-                    <span className="size-2 rounded-full bg-muted-foreground/70" />
-                    Completed
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <span className="size-2 rounded-full bg-primary" />
-                    Current
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <span className="inline-block h-2.5 w-4 rounded-full border border-sky-600/50 bg-sky-500/20" />
-                    Predicted range
-                  </span>
+                  {LEGEND_STATUSES.map((status) => (
+                    <span
+                      key={status}
+                      className="inline-flex items-center gap-1.5"
+                    >
+                      <span
+                        className={`inline-block h-2.5 w-4 rounded-full border ${statusStyle(status).bar}`}
+                      />
+                      {statusStyle(status).label}
+                    </span>
+                  ))}
                   <span className="inline-flex items-center gap-1.5">
                     <span className="inline-block h-3 w-0.5 bg-amber-500" />
                     Demo date
@@ -423,26 +437,14 @@ export default function FieldTimeline() {
                 </div>
               </div>
 
-              {/* Rows container with single continuous Demo date line */}
-              <div className="relative divide-y divide-border/70">
-                {asOfPct !== null && (
-                  <div className="pointer-events-none absolute inset-0 hidden grid-cols-[210px_1fr] gap-4 px-3 md:grid">
-                    <div />
-                    <div className="relative h-full w-full">
-                      <div
-                        style={{ left: `${asOfPct}%` }}
-                        className="absolute top-0 bottom-0 z-10 w-0.5 -translate-x-1/2 bg-amber-500/80"
-                      />
-                    </div>
-                  </div>
-                )}
-
+              <div className="divide-y divide-border/70">
                 {data.stages.map((stage) => (
                   <StageRow
                     key={stage.code}
                     stage={stage}
                     toPct={axis.toPct}
                     months={axis.months}
+                    asOfPct={asOfPct}
                     expanded={Boolean(expandedCodes[stage.code])}
                     onToggle={() => toggleStage(stage.code)}
                   />

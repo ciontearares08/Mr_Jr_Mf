@@ -1,6 +1,7 @@
 import type { Overview, Rating } from "@/services/fieldData";
 import { ChartNoAxesColumnIncreasing } from "lucide-react";
 import StaleBadge from "@/components/StaleBadge";
+import { formatYield } from "@/lib/format";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 interface RatingsCardProps {
@@ -22,7 +23,7 @@ function formatMetricValue(
 ): string {
   if (!value) return "Unavailable";
   if (unit === "kg/ha") {
-    return `${(value.median / 1000).toFixed(1)} t/ha`;
+    return formatYield(value.median);
   }
   return `${value.median.toFixed(digits)} ${unit}`;
 }
@@ -59,7 +60,8 @@ export default function RatingsCard({ metrics }: RatingsCardProps) {
       name: "Plant Available Water (PAW)",
       rating: metrics.paw.rating,
       valueText: formatMetricValue(metrics.paw.value, metrics.paw.unit, 0),
-      description: "APSIM-estimated root-zone water (not a soil sensor reading)",
+      description:
+        "APSIM-estimated root-zone water (not a soil sensor reading)",
     },
     {
       name: "Predicted Yield",
