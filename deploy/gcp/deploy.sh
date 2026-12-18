@@ -92,6 +92,7 @@ gcloud run deploy "${SIM_SERVICE}" \
     --image="${SIM_IMAGE}" \
     --region="${REGION}" \
     --service-account="${SIM_SA}" \
+    --ingress=internal \
     --no-allow-unauthenticated \
     --cpu=2 \
     --memory=2Gi \
@@ -236,11 +237,18 @@ gcloud run deploy "${API_SERVICE}" \
 API_URL="$(gcloud run services describe "${API_SERVICE}" --region="${REGION}" --format='value(status.url)')"
 
 echo "5. Worker (one instance that always runs)"
-# The worker runs one job at a time, so a small pool is enough (see step 4)
+# The worker runs one job at a time, so a small pool is enough (see step 4).
+# Direct VPC Egress with private-ranges-only routes *.run.app (resolved to
+# 199.36.153.8/30 via the private Cloud DNS zone from setup.sh) through the
+# VPC so it can reach internal-only agri-sim and agri-llm, while external APIs
+# (DMI) still go directly to the internet without Cloud NAT.
 gcloud run worker-pools deploy "${WORKER_POOL}" \
     --image="${API_IMAGE}" \
     --region="${REGION}" \
     --service-account="${WORKER_SA}" \
+    --network="${VPC_NETWORK}" \
+    --subnet="${VPC_SUBNET}" \
+    --vpc-egress=private-ranges-only \
     --set-cloudsql-instances="${SQL_CONNECTION}" \
     --set-secrets="DATABASE_URL=${SECRET_DATABASE_URL_APP}:latest" \
     --set-env-vars="SIM_URL=${SIM_URL},SIM_ID_TOKEN=true,DB_POOL_SIZE=2,DB_MAX_OVERFLOW=1${summary_worker_env}" \

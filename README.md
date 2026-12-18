@@ -80,7 +80,7 @@ The app runs on Google Cloud in `europe-north1` (Finland), chosen in S3-07. The 
 | :--- | :------ | :--------------- |
 | Site | Cloud Run service `agri-api`: FastAPI serves the React app, and the API under `/api/` | Everyone: this is the link to share |
 | Worker | Cloud Run worker pool `agri-worker`, one instance | Nobody: it has no address |
-| Sim | Cloud Run service `agri-sim`, 2 CPUs and 2 GiB | Only the worker's service account |
+| Sim | Cloud Run service `agri-sim`, 2 CPUs and 2 GiB | Only the worker's service account, over internal VPC ingress (`--ingress=internal`) |
 | Database | Cloud SQL `agri-db`, PostgreSQL 17 with PostGIS | Only Cloud Run, through the Cloud SQL socket |
 | Migrations | Cloud Run job `agri-migrate`, runs `alembic upgrade head` | Runs on every deploy |
 | Demo seed | Cloud Run job `agri-seed`, runs `python -m api.db.demo_seed` | Runs when you run `seed.sh` |
@@ -184,10 +184,11 @@ EMAIL=off bash deploy/gcp/deploy.sh
 
 ```bash
 curl https://AGRI-API-URL/api/health
-curl -H "Authorization: Bearer $(gcloud auth print-identity-token)" https://AGRI-SIM-URL/sim/health
+gcloud run services describe agri-sim --region=europe-north1 --format='value(metadata.annotations."run.googleapis.com/ingress")'
+curl -sS -o /dev/null -w '%{http_code}\n' https://AGRI-SIM-URL/sim/health
 ```
 
-Both answer `{"status":"ok"}`. The sim needs the token because it is private. Without the token it answers 403. Then open the app link, register, log in, and reload the page: you must stay logged in.
+The API health check answers `{"status":"ok"}`. The sim service reports `internal` ingress and rejects external requests with `404` at the network layer (even with a Google ID token), while `agri-worker` reaches it through Direct VPC Egress. Then open the app link, register, log in, and reload the page: you must stay logged in, or run `scripts/smoke.sh https://AGRI-API-URL/api` to verify a full simulation run.
 
 ## Secrets
 
@@ -245,8 +246,8 @@ Locally, put the GGUF files in `~/models`, set `SUMMARY_LLM_MODEL` and `LLM_MODE
 
 ## Security in short
 
-- Each part runs as its own service account with only its own roles. The sim has no roles, and only the worker may call it.
-- The LLM service may only read its model bucket, and only the worker may call it.
+- Each part runs as its own service account with only its own roles. The sim has no roles, uses `--ingress=internal` (unreachable from the public internet), and only the worker may call it via Direct VPC Egress and IAM.
+- The LLM service may only read its model bucket, uses `--ingress=internal`, and only the worker may call it via Direct VPC Egress and IAM.
 - Only the migrations connect to the database as `postgres`. The site, the worker and the demo seed connect as `agri_app`, which can read and write rows but cannot change tables, create users or install extensions. The `agri-db-user` job in `deploy.sh` keeps its rights up to date after each migration, and sends Postgres only a SCRAM hash of its password, never the password itself.
 - The base images are pinned by digest and uv by version, so a build always starts from the same files. Dependabot opens a pull request each month when a base image or a GitHub Action has a new version.
 - The database has no authorized networks, accepts only encrypted connections, and has deletion protection.

@@ -85,6 +85,7 @@ gcloud run deploy "${LLM_SERVICE}" \
     --image="${LLM_IMAGE}" \
     --region="${REGION}" \
     --service-account="${LLM_SA}" \
+    --ingress=internal \
     --no-allow-unauthenticated \
     --execution-environment=gen2 \
     --cpu=4 \
