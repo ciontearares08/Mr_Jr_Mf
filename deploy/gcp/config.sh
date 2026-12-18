@@ -72,6 +72,14 @@ WORKER_POOL="agri-worker"
 MIGRATE_JOB="agri-migrate"
 DB_USER_JOB="agri-db-user"
 
+# Internal networking for private Cloud Run services (agri-sim, agri-llm).
+# The worker uses Direct VPC Egress to reach them over Google's internal
+# network via Private Google Access and a private Cloud DNS zone for run.app
+# pointing to private.googleapis.com (199.36.153.8/30).
+VPC_NETWORK="default"
+VPC_SUBNET="default"
+DNS_RUN_APP_ZONE="run-app-private"
+
 # Demo seed (S5-34)
 SECRET_DEMO_PRESENTER="demo-presenter-password"
 SECRET_DEMO_FARMER="demo-farmer-password"
