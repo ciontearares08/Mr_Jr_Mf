@@ -87,10 +87,32 @@ export type SatelliteObservation = Schemas["SatelliteObservationRead"];
 export type ConsistencyStatus = Schemas["ConsistencyStatus"];
 export type OverviewSatellite = Schemas["Satellite"];
 export type SatelliteSeries = Schemas["SatelliteSeries"];
+export type NdviRampStop = Schemas["NdviRampStop"];
 
 /* The field's clear Sentinel-2 dates up to the demo date, oldest first. The
   first call for a field can take several seconds, because the API downloads
   the season first. complete is false while some days are not downloaded. */
 export function getSatellite(fieldId: string): Promise<SatelliteSeries> {
   return getJson<SatelliteSeries>(`${fieldPath(fieldId)}/satellite`);
+}
+
+/* Per-pixel Sentinel-2 NDVI PNG for one clear date. Uses apiFetch so the
+  in-memory Bearer token and 401 refresh flow work just like JSON calls. */
+export async function getNdviMapBlob(
+  fieldId: string,
+  date: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const response = await apiFetch(
+    `${fieldPath(fieldId)}/satellite/ndvi-map?date=${encodeURIComponent(date)}`,
+    { signal },
+  );
+  if (!response.ok) {
+    const message =
+      response.status === 401
+        ? "You are logged out. Log in again."
+        : await errorDetail(response);
+    throw new ApiError(message, response.status);
+  }
+  return response.blob();
 }

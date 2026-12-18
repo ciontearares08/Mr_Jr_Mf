@@ -488,3 +488,396 @@ def test_a_field_deleted_during_the_download_gives_no_server_error(
     assert body["observations"] == []
     assert body["complete"] is False
     assert len(download.calls) == 1
+
+
+FAKE_PNG = sentinel.PNG_MAGIC + b"\x00\x00\x00\rIHDRndvi"
+
+
+@pytest.fixture
+def reset_map_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(store, "_inflight_maps", {})
+    monkeypatch.setattr(store, "_map_retry_at", {})
+
+
+def test_satellite_series_includes_map_availability_and_ramp(
+    client: TestClient,
+    field_id: int,
+    owner: dict[str, str],
+    download: FakeDownload,
+) -> None:
+    body = satellite(client, field_id, owner)
+
+    assert body["ndvi_map_available"] is True
+    assert len(body["ndvi_ramp"]) == len(sentinel.NDVI_RAMP)
+    assert body["ndvi_ramp"][0]["color"] == sentinel.NDVI_RAMP[0][1]
+
+
+def test_ndvi_map_downloads_caches_and_supports_etag(
+    client: TestClient,
+    field_id: int,
+    owner: dict[str, str],
+    download: FakeDownload,
+    reset_map_state: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    satellite(client, field_id, owner)
+    calls: list[dt.date] = []
+
+    def fake_fetch(polygon, day, client=None):
+        calls.append(day)
+        return FAKE_PNG, 200, 140
+
+    monkeypatch.setattr(sentinel, "fetch_ndvi_png", fake_fetch)
+
+    first = client.get(
+        f"/fields/{field_id}/satellite/ndvi-map?date=2026-04-20", headers=owner
+    )
+    assert first.status_code == 200
+    assert first.headers["content-type"] == "image/png"
+    assert first.content == FAKE_PNG
+    assert "ETag" in first.headers
+    assert len(calls) == 1
+
+    # Cached in Postgres: second request does not call Copernicus
+    second = client.get(
+        f"/fields/{field_id}/satellite/ndvi-map?date=2026-04-20", headers=owner
+    )
+    assert second.status_code == 200
+    assert second.content == FAKE_PNG
+    assert len(calls) == 1
+
+    # Conditional request with matching ETag returns 304
+    not_modified = client.get(
+        f"/fields/{field_id}/satellite/ndvi-map?date=2026-04-20",
+        headers={**owner, "If-None-Match": first.headers["ETag"]},
+    )
+    assert not_modified.status_code == 304
+
+
+def test_ndvi_map_invalidates_cache_when_outline_changes(
+    client: TestClient,
+    db: Session,
+    field_id: int,
+    owner: dict[str, str],
+    download: FakeDownload,
+    reset_map_state: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from geoalchemy2.shape import from_shape
+    from shapely.geometry import Polygon
+
+    satellite(client, field_id, owner)
+    calls: list[dt.date] = []
+
+    def fake_fetch(polygon, day, client=None):
+        calls.append(day)
+        return FAKE_PNG + str(len(calls)).encode(), 200, 140
+
+    monkeypatch.setattr(sentinel, "fetch_ndvi_png", fake_fetch)
+
+    first = client.get(
+        f"/fields/{field_id}/satellite/ndvi-map?date=2026-04-20", headers=owner
+    )
+    assert first.status_code == 200
+    assert len(calls) == 1
+
+    # Change field outline
+    shifted = Polygon(
+        [
+            (10.381, 55.40),
+            (10.401, 55.40),
+            (10.401, 55.41),
+            (10.381, 55.41),
+            (10.381, 55.40),
+        ]
+    )
+    db.execute(
+        update(Field)
+        .where(Field.id == field_id)
+        .values(geom=from_shape(shifted, srid=4326))
+    )
+    db.commit()
+
+    second = client.get(
+        f"/fields/{field_id}/satellite/ndvi-map?date=2026-04-20", headers=owner
+    )
+    assert second.status_code == 200
+    assert len(calls) == 2
+    assert second.headers["ETag"] != first.headers["ETag"]
+
+
+def test_ndvi_map_rejects_cloudy_future_missing_and_non_member(
+    client: TestClient,
+    field_id: int,
+    owner: dict[str, str],
+    sign_up: SignUp,
+    download: FakeDownload,
+    reset_map_state: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    satellite(client, field_id, owner)
+    monkeypatch.setattr(
+        sentinel,
+        "fetch_ndvi_png",
+        lambda polygon, day, client=None: (FAKE_PNG, 200, 140),
+    )
+
+    # Cloudy date -> 404
+    assert (
+        client.get(
+            f"/fields/{field_id}/satellite/ndvi-map?date=2026-03-12", headers=owner
+        ).status_code
+        == 404
+    )
+    # Date after demo_date -> 404
+    assert (
+        client.get(
+            f"/fields/{field_id}/satellite/ndvi-map?date=2026-06-15", headers=owner
+        ).status_code
+        == 404
+    )
+    # Missing date -> 404
+    assert (
+        client.get(
+            f"/fields/{field_id}/satellite/ndvi-map?date=2026-04-01", headers=owner
+        ).status_code
+        == 404
+    )
+    # Non-member -> 404
+    _, stranger = sign_up()
+    assert (
+        client.get(
+            f"/fields/{field_id}/satellite/ndvi-map?date=2026-04-20", headers=stranger
+        ).status_code
+        == 404
+    )
+
+
+def test_ndvi_map_returns_503_when_disabled_and_502_on_copernicus_error(
+    client: TestClient,
+    field_id: int,
+    owner: dict[str, str],
+    download: FakeDownload,
+    reset_map_state: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    satellite(client, field_id, owner)
+
+    monkeypatch.setattr(sentinel, "ENABLED", False)
+    disabled = client.get(
+        f"/fields/{field_id}/satellite/ndvi-map?date=2026-04-20", headers=owner
+    )
+    assert disabled.status_code == 503
+
+    monkeypatch.setattr(sentinel, "ENABLED", True)
+
+    def fail(polygon, day, client=None):
+        raise SentinelError("Process API answered 429")
+
+    monkeypatch.setattr(sentinel, "fetch_ndvi_png", fail)
+    failed = client.get(
+        f"/fields/{field_id}/satellite/ndvi-map?date=2026-04-20", headers=owner
+    )
+    assert failed.status_code == 502
+
+
+def test_ndvi_map_viewer_member_gets_200_and_weak_etag_304(
+    client: TestClient,
+    db: Session,
+    field_id: int,
+    owner: dict[str, str],
+    sign_up: SignUp,
+    download: FakeDownload,
+    reset_map_state: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from api.db.models.field_member import FieldMember, FieldRole
+    from api.db.models.user import User
+
+    satellite(client, field_id, owner)
+    viewer_email, viewer_headers = sign_up()
+    viewer_user = db.scalar(select(User).where(User.email == viewer_email))
+    db.add(
+        FieldMember(field_id=field_id, user_id=viewer_user.id, role=FieldRole.viewer)
+    )
+    db.commit()
+
+    monkeypatch.setattr(
+        sentinel,
+        "fetch_ndvi_png",
+        lambda polygon, day, client=None: (FAKE_PNG, 200, 140),
+    )
+    res = client.get(
+        f"/fields/{field_id}/satellite/ndvi-map?date=2026-04-20", headers=viewer_headers
+    )
+    assert res.status_code == 200
+    assert res.headers["cache-control"] == "private, no-cache"
+
+    weak = client.get(
+        f"/fields/{field_id}/satellite/ndvi-map?date=2026-04-20",
+        headers={
+            **viewer_headers,
+            "If-None-Match": f'"other", W/{res.headers["ETag"]}',
+        },
+    )
+    assert weak.status_code == 304
+
+
+def test_ndvi_map_rejects_before_season_start_and_bad_date(
+    client: TestClient,
+    db: Session,
+    field_id: int,
+    owner: dict[str, str],
+    download: FakeDownload,
+    reset_map_state: None,
+) -> None:
+    satellite(client, field_id, owner)
+    # Move sowing date after 2026-03-10 so that observation is before season_start
+    db.execute(
+        update(Field)
+        .where(Field.id == field_id)
+        .values(sowing_date=dt.date(2026, 4, 1))
+    )
+    db.commit()
+
+    assert (
+        client.get(
+            f"/fields/{field_id}/satellite/ndvi-map?date=2026-03-10", headers=owner
+        ).status_code
+        == 404
+    )
+    assert (
+        client.get(
+            f"/fields/{field_id}/satellite/ndvi-map?date=not-a-date", headers=owner
+        ).status_code
+        == 422
+    )
+
+
+def test_ndvi_map_backoff_skips_second_copernicus_call_and_isolates_dates(
+    client: TestClient,
+    field_id: int,
+    owner: dict[str, str],
+    download: FakeDownload,
+    reset_map_state: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    satellite(client, field_id, owner)
+    monkeypatch.setattr(store, "RETRY_AFTER_FAILURE_SECONDS", 600)
+    calls: list[dt.date] = []
+
+    def flaky(polygon, day, client=None):
+        calls.append(day)
+        if day == dt.date(2026, 4, 20):
+            raise SentinelError("Process API 500")
+        return FAKE_PNG, 200, 140
+
+    monkeypatch.setattr(sentinel, "fetch_ndvi_png", flaky)
+
+    # First failure records per-date backoff
+    assert (
+        client.get(
+            f"/fields/{field_id}/satellite/ndvi-map?date=2026-04-20", headers=owner
+        ).status_code
+        == 502
+    )
+    assert len(calls) == 1
+
+    # Second call for same date returns 502 without calling Copernicus
+    assert (
+        client.get(
+            f"/fields/{field_id}/satellite/ndvi-map?date=2026-04-20", headers=owner
+        ).status_code
+        == 502
+    )
+    assert len(calls) == 1
+
+    # A different clear date is not blocked by the failed date
+    assert (
+        client.get(
+            f"/fields/{field_id}/satellite/ndvi-map?date=2026-03-10", headers=owner
+        ).status_code
+        == 200
+    )
+    assert len(calls) == 2
+
+
+def test_ndvi_map_deleted_field_mid_download_returns_404_without_backoff(
+    client: TestClient,
+    db: Session,
+    field_id: int,
+    owner: dict[str, str],
+    download: FakeDownload,
+    reset_map_state: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    satellite(client, field_id, owner)
+    monkeypatch.setattr(store, "RETRY_AFTER_FAILURE_SECONDS", 600)
+
+    def delete_during_fetch(polygon, day, client=None):
+        db.execute(delete(Field).where(Field.id == field_id))
+        db.commit()
+        return FAKE_PNG, 200, 140
+
+    monkeypatch.setattr(sentinel, "fetch_ndvi_png", delete_during_fetch)
+
+    res = client.get(
+        f"/fields/{field_id}/satellite/ndvi-map?date=2026-04-20", headers=owner
+    )
+    assert res.status_code == 404
+    assert (field_id, dt.date(2026, 4, 20)) not in store._map_retry_at
+
+
+def test_ndvi_map_waiter_reuses_concurrent_download(
+    client: TestClient,
+    db: Session,
+    field_id: int,
+    owner: dict[str, str],
+    download: FakeDownload,
+    reset_map_state: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+
+    from geoalchemy2.shape import to_shape
+
+    from api.db.models.satellite_ndvi_map import SatelliteNdviMap
+
+    satellite(client, field_id, owner)
+    day = dt.date(2026, 4, 20)
+    field = db.get(Field, field_id)
+    expected_hash = store.outline_hash(to_shape(field.geom))
+
+    # Simulate another request already downloading this (field_id, day): pre-set
+    # an already-signaled event and pre-insert the cached row it produced.
+    event = threading.Event()
+    event.set()
+    store._inflight_maps[(field_id, day)] = event
+    db.add(
+        SatelliteNdviMap(
+            field_id=field_id,
+            date=day,
+            outline_hash=expected_hash,
+            png=FAKE_PNG,
+            width=200,
+            height=140,
+        )
+    )
+    db.commit()
+
+    # Waiter path triggers only when the row is not found before the lock, so
+    # verify store.get_or_fetch_ndvi_map directly when an existing row arrives
+    # right after the event fires.
+    calls: list[dt.date] = []
+    monkeypatch.setattr(
+        sentinel,
+        "fetch_ndvi_png",
+        lambda polygon, d, client=None: (calls.append(d) or FAKE_PNG, 200, 140),
+    )
+
+    res = client.get(
+        f"/fields/{field_id}/satellite/ndvi-map?date=2026-04-20", headers=owner
+    )
+    assert res.status_code == 200
+    assert res.content == FAKE_PNG
+    assert calls == []

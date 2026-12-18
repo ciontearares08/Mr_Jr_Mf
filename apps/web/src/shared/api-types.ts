@@ -283,6 +283,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/fields/{field_id}/satellite/ndvi-map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Ndvi Map
+         * @description Per-pixel Sentinel-2 NDVI PNG clipped to the field in EPSG:3857.
+         */
+        get: operations["read_ndvi_map_fields__field_id__satellite_ndvi_map_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/jobs/{job_id}": {
         parameters: {
             query?: never;
@@ -1535,6 +1555,16 @@ export interface components {
             /** Label */
             label: string;
         };
+        /**
+         * NdviRampStop
+         * @description One stop of the NDVI color ramp shared between API rasters and UI.
+         */
+        NdviRampStop: {
+            /** Value */
+            value: number;
+            /** Color */
+            color: string;
+        };
         /** Overview */
         Overview: {
             /**
@@ -1717,6 +1747,16 @@ export interface components {
              * @description The check against the simulation, from S6-38
              */
             check?: null;
+            /**
+             * Ndvi Map Available
+             * @description True when per-pixel Sentinel-2 NDVI PNG maps can be downloaded
+             */
+            ndvi_map_available: boolean;
+            /**
+             * Ndvi Ramp
+             * @description Ordered NDVI color ramp stops used for the map and legend
+             */
+            ndvi_ramp: components["schemas"]["NdviRampStop"][];
         };
         /** SoleOwnedField */
         SoleOwnedField: {
@@ -2692,6 +2732,71 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    read_ndvi_map_fields__field_id__satellite_ndvi_map_get: {
+        parameters: {
+            query: {
+                /** @description Clear observation date (YYYY-MM-DD) */
+                date: string;
+            };
+            header?: {
+                "if-none-match"?: string | null;
+            };
+            path: {
+                field_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                    "image/png": unknown;
+                };
+            };
+            /** @description Cached NDVI map has not changed */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No clear satellite observation for that date */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Copernicus download failed */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Copernicus downloads are disabled */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

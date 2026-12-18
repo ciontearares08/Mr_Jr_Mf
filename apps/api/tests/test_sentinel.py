@@ -258,3 +258,93 @@ def test_an_unexpected_response_raises_sentinel_error(credentials: None) -> None
         sentinel.fetch_band_means(
             FIELD, dt.date(2026, 5, 1), dt.date(2026, 5, 2), client
         )
+
+
+def test_ndvi_image_size_clamps_and_keeps_mercator_aspect() -> None:
+    width, height = sentinel.ndvi_image_size(FIELD)
+    assert (
+        sentinel.NDVI_MIN_LONG_SIDE_PX
+        <= max(width, height)
+        <= sentinel.NDVI_MAX_LONG_SIDE_PX
+    )
+
+    merc_min_x, merc_min_y, merc_max_x, merc_max_y = sentinel.to_mercator(FIELD).bounds
+    expected_ratio = (merc_max_x - merc_min_x) / (merc_max_y - merc_min_y)
+    assert width / height == pytest.approx(expected_ratio, rel=0.02)
+
+    tiny = Polygon(
+        [
+            (12.5550, 55.6350),
+            (12.5553, 55.6350),
+            (12.5553, 55.6352),
+            (12.5550, 55.6352),
+            (12.5550, 55.6350),
+        ]
+    )
+    tw, th = sentinel.ndvi_image_size(tiny)
+    assert max(tw, th) == sentinel.NDVI_MIN_LONG_SIDE_PX
+
+    huge = Polygon(
+        [
+            (12.40, 55.50),
+            (12.60, 55.50),
+            (12.60, 55.70),
+            (12.40, 55.70),
+            (12.40, 55.50),
+        ]
+    )
+    hw, hh = sentinel.ndvi_image_size(huge)
+    assert max(hw, hh) == sentinel.NDVI_MAX_LONG_SIDE_PX
+
+
+def test_ndvi_process_request_uses_epsg_3857_and_single_day() -> None:
+    body, width, height = sentinel.ndvi_process_request(FIELD, dt.date(2026, 5, 4))
+
+    bounds = body["input"]["bounds"]
+    assert bounds["properties"]["crs"] == sentinel.MERCATOR_CRS_URL
+    assert "bbox" not in bounds
+    assert bounds["geometry"]["type"] == "Polygon"
+    data_inputs = {d["id"]: d for d in body["input"]["data"]}
+    assert set(data_inputs) == {"bands", "mask"}
+    assert data_inputs["bands"]["dataFilter"]["timeRange"] == {
+        "from": "2026-05-04T00:00:00Z",
+        "to": "2026-05-05T00:00:00Z",
+    }
+    assert data_inputs["bands"]["processing"]["upsampling"] == "BILINEAR"
+    assert data_inputs["mask"]["processing"]["upsampling"] == "NEAREST"
+    assert body["output"]["width"] == width
+    assert body["output"]["height"] == height
+    assert "colorBlend(ndvi, STOPS, COLORS)" in body["evalscript"]
+
+
+def test_fetch_ndvi_png_returns_png_and_retries_401(credentials: None) -> None:
+    fake_png = sentinel.PNG_MAGIC + b"\x00\x00\x00\rIHDRfake"
+    tokens = iter(["old", "new"])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/token"):
+            return httpx.Response(
+                200, json={"access_token": next(tokens), "expires_in": 600}
+            )
+        if request.headers["Authorization"] == "Bearer old":
+            return httpx.Response(401, text="Expired")
+        return httpx.Response(200, content=fake_png)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        png, width, height = sentinel.fetch_ndvi_png(FIELD, dt.date(2026, 5, 4), client)
+
+    assert png == fake_png
+    assert width > 0 and height > 0
+
+
+def test_fetch_ndvi_png_rejects_non_png_body(credentials: None) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/token"):
+            return httpx.Response(200, json={"access_token": "t", "expires_in": 600})
+        return httpx.Response(200, json={"error": "not a png"})
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        pytest.raises(SentinelError, match="PNG"),
+    ):
+        sentinel.fetch_ndvi_png(FIELD, dt.date(2026, 5, 4), client)
