@@ -284,7 +284,10 @@ function useNdviRaster(
   const [disabled, setDisabled] = useState(false);
   const [failedKeys, setFailedKeys] = useState<Set<string>>(() => new Set());
 
-  // Abort in-flight requests and revoke blob URLs whenever switching fields or unmounting.
+  // Abort in-flight requests and revoke blob URLs whenever switching fields or
+  // unmounting. The state that points at the revoked URLs, and the failed
+  // dates, are cleared too, so a return to this field downloads them again
+  // instead of showing a revoked blob: URL.
   useEffect(() => {
     const controllers = controllersRef.current;
     const created = createdUrlsRef.current;
@@ -295,6 +298,9 @@ function useNdviRaster(
       created.forEach((url) => URL.revokeObjectURL(url));
       created.clear();
       fetched.clear();
+      setUrls({});
+      setLastGood(null);
+      setFailedKeys(new Set());
     };
   }, [fieldId]);
 
@@ -356,6 +362,7 @@ function useNdviRaster(
   }, [canFetch, selectedDate, observations, fetchOne]);
 
   const activeKey = selectedDate ? makeKey(selectedDate) : null;
+  // Keys start with the field id, so a URL of another field never matches
   const currentUrl = activeKey ? (urls[activeKey] ?? null) : null;
 
   const failed = activeKey ? failedKeys.has(activeKey) : false;
@@ -381,8 +388,9 @@ function TimelineScrubber({
   onSelectDate,
   ramp,
   complete,
-  rasterLoading,
   reducedMotion,
+  playing,
+  onPlayingChange: setPlaying,
   variant = "overlay",
   className,
 }: {
@@ -391,33 +399,18 @@ function TimelineScrubber({
   onSelectDate: (date: string) => void;
   ramp: readonly NdviRampStop[];
   complete: boolean;
-  rasterLoading: boolean;
   reducedMotion: boolean;
+  /* Owned by NdviHeroMap, so the desktop and the mobile scrubber (both
+    mounted, one hidden by CSS) show and control the same playback. */
+  playing: boolean;
+  onPlayingChange: (playing: boolean) => void;
   variant?: "overlay" | "card";
   className?: string;
 }) {
-  const [playing, setPlaying] = useState(false);
   const selectedIndex = Math.max(
     0,
     observations.findIndex((o) => o.date === selectedDate),
   );
-
-  // Advance playback only after the current raster finishes loading
-  useEffect(() => {
-    if (!playing || reducedMotion || rasterLoading) return;
-    const timer = setTimeout(() => {
-      const next = (selectedIndex + 1) % observations.length;
-      onSelectDate(observations[next].date);
-    }, PLAY_INTERVAL_MS);
-    return () => clearTimeout(timer);
-  }, [
-    playing,
-    reducedMotion,
-    rasterLoading,
-    selectedIndex,
-    observations,
-    onSelectDate,
-  ]);
 
   const positions = useMemo(() => {
     const times = observations.map((o) =>
@@ -505,7 +498,7 @@ function TimelineScrubber({
       {!reducedMotion && (
         <button
           type="button"
-          onClick={() => setPlaying((p) => !p)}
+          onClick={() => setPlaying(!playing)}
           aria-label={playing ? "Pause season playback" : "Play season playback"}
           className={cn(
             "flex size-8 shrink-0 items-center justify-center rounded-lg border transition focus-visible:ring-2 focus-visible:outline-none",
@@ -793,12 +786,40 @@ export default function NdviHeroMap({
   const selected = selectedIndex >= 0 ? observations[selectedIndex] : null;
   const previous = selectedIndex > 0 ? observations[selectedIndex - 1] : null;
 
+  /* Playback belongs to one field: the field id is stored, so a switch to
+    another field stops it without an effect. */
+  const [playingField, setPlayingField] = useState<string | null>(null);
+  const playing = fieldId !== undefined && playingField === fieldId;
+  const setPlaying = useCallback(
+    (next: boolean) => setPlayingField(next && fieldId ? fieldId : null),
+    [fieldId],
+  );
+
   const raster = useNdviRaster(
     fieldId,
     observations,
     effectiveDate,
     Boolean(loaded?.data?.ndvi_map_available),
   );
+
+  // One timer for both scrubbers. It advances only after the current raster
+  // finishes loading.
+  useEffect(() => {
+    if (!playing || reducedMotion || raster.loading) return;
+    if (observations.length < 2) return;
+    const timer = setTimeout(() => {
+      const next = (Math.max(0, selectedIndex) + 1) % observations.length;
+      onSelectDate(observations[next].date);
+    }, PLAY_INTERVAL_MS);
+    return () => clearTimeout(timer);
+  }, [
+    playing,
+    reducedMotion,
+    raster.loading,
+    selectedIndex,
+    observations,
+    onSelectDate,
+  ]);
 
   const field = fieldState.status === "ready" ? fieldState.field : null;
 
@@ -1118,8 +1139,9 @@ export default function NdviHeroMap({
             onSelectDate={onSelectDate}
             ramp={ramp}
             complete={Boolean(loaded?.data?.complete)}
-            rasterLoading={raster.loading}
             reducedMotion={reducedMotion}
+            playing={playing}
+            onPlayingChange={setPlaying}
             variant="overlay"
             className="pointer-events-auto absolute inset-x-4 bottom-4 z-[1000] hidden sm:flex"
           />
@@ -1134,8 +1156,9 @@ export default function NdviHeroMap({
           onSelectDate={onSelectDate}
           ramp={ramp}
           complete={Boolean(loaded?.data?.complete)}
-          rasterLoading={raster.loading}
           reducedMotion={reducedMotion}
+          playing={playing}
+          onPlayingChange={setPlaying}
           variant="card"
           className="flex sm:hidden"
         />

@@ -828,6 +828,24 @@ def test_ndvi_map_deleted_field_mid_download_returns_404_without_backoff(
     assert (field_id, dt.date(2026, 4, 20)) not in store._map_retry_at
 
 
+class InsertOnWait:
+    """Stands in for the threading.Event of a download that another request runs.
+
+    wait() is where the other request would finish, so it stores that
+    request's PNG (or nothing, when it failed) before it returns.
+    """
+
+    def __init__(self, store_row: Callable[[], None] | None) -> None:
+        self.store_row = store_row
+        self.waits = 0
+
+    def wait(self, timeout: float | None = None) -> bool:
+        self.waits += 1
+        if self.store_row is not None:
+            self.store_row()
+        return True
+
+
 def test_ndvi_map_waiter_reuses_concurrent_download(
     client: TestClient,
     db: Session,
@@ -837,8 +855,6 @@ def test_ndvi_map_waiter_reuses_concurrent_download(
     reset_map_state: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import threading
-
     from geoalchemy2.shape import to_shape
 
     from api.db.models.satellite_ndvi_map import SatelliteNdviMap
@@ -848,26 +864,23 @@ def test_ndvi_map_waiter_reuses_concurrent_download(
     field = db.get(Field, field_id)
     expected_hash = store.outline_hash(to_shape(field.geom))
 
-    # Simulate another request already downloading this (field_id, day): pre-set
-    # an already-signaled event and pre-insert the cached row it produced.
-    event = threading.Event()
-    event.set()
-    store._inflight_maps[(field_id, day)] = event
-    db.add(
-        SatelliteNdviMap(
-            field_id=field_id,
-            date=day,
-            outline_hash=expected_hash,
-            png=FAKE_PNG,
-            width=200,
-            height=140,
+    def other_request_stores_png() -> None:
+        db.add(
+            SatelliteNdviMap(
+                field_id=field_id,
+                date=day,
+                outline_hash=expected_hash,
+                png=FAKE_PNG,
+                width=200,
+                height=140,
+            )
         )
-    )
-    db.commit()
+        db.commit()
 
-    # Waiter path triggers only when the row is not found before the lock, so
-    # verify store.get_or_fetch_ndvi_map directly when an existing row arrives
-    # right after the event fires.
+    # No row is stored yet, so the request finds the download in flight and
+    # waits for it instead of calling Copernicus itself
+    waiting = InsertOnWait(other_request_stores_png)
+    store._inflight_maps[(field_id, day)] = waiting
     calls: list[dt.date] = []
     monkeypatch.setattr(
         sentinel,
@@ -880,4 +893,70 @@ def test_ndvi_map_waiter_reuses_concurrent_download(
     )
     assert res.status_code == 200
     assert res.content == FAKE_PNG
+    assert waiting.waits == 1
     assert calls == []
+
+
+def test_ndvi_map_waiter_gives_502_when_the_other_download_fails(
+    client: TestClient,
+    field_id: int,
+    owner: dict[str, str],
+    download: FakeDownload,
+    reset_map_state: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    satellite(client, field_id, owner)
+    waiting = InsertOnWait(None)
+    store._inflight_maps[(field_id, dt.date(2026, 4, 20))] = waiting
+    calls: list[dt.date] = []
+    monkeypatch.setattr(
+        sentinel,
+        "fetch_ndvi_png",
+        lambda polygon, d, client=None: (calls.append(d) or FAKE_PNG, 200, 140),
+    )
+
+    res = client.get(
+        f"/fields/{field_id}/satellite/ndvi-map?date=2026-04-20", headers=owner
+    )
+    assert res.status_code == 502
+    assert waiting.waits == 1
+    assert calls == []
+
+
+def test_ndvi_map_field_deleted_after_the_save_returns_404(
+    client: TestClient,
+    db: Session,
+    field_id: int,
+    owner: dict[str, str],
+    download: FakeDownload,
+    reset_map_state: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    satellite(client, field_id, owner)
+    downloaded = False
+
+    def fetch(polygon, day, client=None):
+        nonlocal downloaded
+        downloaded = True
+        return FAKE_PNG, 200, 140
+
+    monkeypatch.setattr(sentinel, "fetch_ndvi_png", fetch)
+
+    # Another request deletes the field right after the PNG is saved
+    real_commit = db.commit
+
+    def commit_then_delete() -> None:
+        nonlocal downloaded
+        real_commit()
+        if downloaded:
+            downloaded = False
+            db.execute(delete(Field).where(Field.id == field_id))
+            real_commit()
+
+    monkeypatch.setattr(db, "commit", commit_then_delete)
+
+    res = client.get(
+        f"/fields/{field_id}/satellite/ndvi-map?date=2026-04-20", headers=owner
+    )
+    assert res.status_code == 404
+    assert (field_id, dt.date(2026, 4, 20)) not in store._map_retry_at

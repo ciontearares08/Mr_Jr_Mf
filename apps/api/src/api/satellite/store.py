@@ -329,7 +329,12 @@ def get_or_fetch_ndvi_map(
         )
         db.execute(stmt)
         db.commit()
-        return db.get(SatelliteNdviMap, key)
+        saved = db.get(SatelliteNdviMap, key)
+        if saved is None:
+            # Another request deleted the field (and its maps, ON DELETE
+            # CASCADE) between the commit and this read
+            raise FieldDeletedError(f"Field {field_id} was deleted")
+        return saved
     except (sentinel.SentinelError, httpx.HTTPError) as error:
         failed = True
         logger.warning(
