@@ -6,6 +6,7 @@ import { ApiError } from "./fields";
 type Schemas = components["schemas"];
 export type FieldRole = Schemas["FieldRole"];
 export type FieldRead = Schemas["FieldRead"];
+export type FieldUpdate = Schemas["FieldUpdate"];
 export type JoinCode = Schemas["JoinCodeRead"];
 export type JoinResult = Schemas["JoinResult"];
 export type AllowedEmail = Schemas["AllowedEmailRead"];
@@ -47,18 +48,26 @@ export async function getField(fieldId: number): Promise<FieldRead> {
   return json<FieldRead>(await apiFetch(`/fields/${fieldId}`));
 }
 
-// Owners only (PATCH /fields/{id})
-export async function renameField(
+// Owners only (PATCH /fields/{id}). Changing sowing queues a new simulation job.
+export async function updateField(
   fieldId: number,
-  name: string,
+  body: FieldUpdate,
 ): Promise<FieldRead> {
   return json<FieldRead>(
     await apiFetch(`/fields/${fieldId}`, {
       method: "PATCH",
       headers: JSON_HEADERS,
-      body: JSON.stringify({ name }),
+      body: JSON.stringify(body),
     }),
   );
+}
+
+// Owners only (PATCH /fields/{id})
+export async function renameField(
+  fieldId: number,
+  name: string,
+): Promise<FieldRead> {
+  return updateField(fieldId, { name });
 }
 
 // Owners only (DELETE /fields/{id}). Deletes the field for every member.
