@@ -55,6 +55,7 @@ def test_without_an_llm_the_page_shows_the_template(
     summary = overview(client, field_id, owner)["summary"]
 
     assert summary["source"] == "template"
+    assert summary["pending"] is False
     assert summary["text"]
     assert requests(db) == []
 
@@ -69,10 +70,13 @@ def test_new_facts_queue_one_request(
     add_run(db, field_id, uuid.uuid4())
 
     first = overview(client, field_id, owner)["summary"]
-    overview(client, field_id, owner)
+    second = overview(client, field_id, owner)["summary"]
 
     [request] = requests(db)
     assert first["source"] == "template"
+    assert first["pending"] is True
+    assert second["source"] == "template"
+    assert second["pending"] is True
     assert request.status == SummaryStatus.queued
     assert request.model == model
     assert request.prompt.startswith("Facts:")
@@ -93,6 +97,7 @@ def test_the_page_shows_the_text_that_the_worker_wrote(
 
     summary = overview(client, field_id, owner)["summary"]
     assert summary["source"] == "llm"
+    assert summary["pending"] is False
     assert summary["text"] == template
     assert requests(db)[0].status == SummaryStatus.done
 
@@ -112,7 +117,9 @@ def test_a_text_that_breaks_a_rule_keeps_the_template(
     [request] = requests(db)
     assert request.status == SummaryStatus.failed
     assert "stronger than the alert" in (request.error or "")
-    assert overview(client, field_id, owner)["summary"]["source"] == "template"
+    summary = overview(client, field_id, owner)["summary"]
+    assert summary["source"] == "template"
+    assert summary["pending"] is False
 
 
 def test_a_server_that_is_down_is_asked_again_later(

@@ -146,6 +146,10 @@ class SummarySource(StrEnum):
 class HealthSummary(SourceInfo):
     text: str
     source: SummarySource
+    pending: bool = Field(
+        default=False,
+        description="True while an LLM summary is queued or running for these facts",
+    )
 
 
 class ConsistencyStatus(StrEnum):

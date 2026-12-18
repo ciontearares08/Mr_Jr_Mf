@@ -1362,6 +1362,12 @@ export interface components {
             /** Text */
             text: string;
             source: components["schemas"]["SummarySource"];
+            /**
+             * Pending
+             * @description True while an LLM summary is queued or running for these facts
+             * @default false
+             */
+            pending: boolean;
         };
         /** JobCounts */
         JobCounts: {

@@ -5,6 +5,7 @@ import { ApiError } from "./fields";
 // Generated from the API, run `make api-types` after a backend schema change
 type Schemas = components["schemas"];
 export type Overview = Schemas["Overview"];
+export type HealthSummary = Schemas["HealthSummary"];
 export type Timeline = Schemas["Timeline"];
 export type TimelineStage = Schemas["TimelineStage"];
 export type TimelineDetails = Schemas["TimelineDetails"];
