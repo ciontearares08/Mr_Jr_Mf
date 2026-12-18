@@ -5,7 +5,7 @@ import {
   useState,
   type FormEvent,
 } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -33,9 +33,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { useDemoDateReloads } from "@/hooks/useDemoDateReloads";
 import { useFieldRoute } from "@/hooks/useFieldRoute";
 import { getAccount } from "@/services/account";
-import { ApiError } from "@/services/fields";
+import { ApiError, getDemoDate } from "@/services/fields";
 import {
   addAllowedEmail,
   createJoinCode,
@@ -47,12 +48,23 @@ import {
   removeAllowedEmail,
   removeMember,
   renameField,
+  updateField,
   type AllowedEmail,
   type FieldRead,
   type FieldRole,
   type JoinCode,
   type Member,
 } from "@/services/sharing";
+import SowingFields from "./SowingFields";
+import {
+  isSameSowing,
+  sowingBody,
+  sowingError,
+  sowingFromField,
+  sowingRangeFor,
+  type SowingInput,
+  type SowingRange,
+} from "./validations/sowingValidation";
 
 // Same limit as FieldUpdate.name in apps/api/src/api/schemas/field.py
 const NAME_MAX = 50;
@@ -202,6 +214,14 @@ export default function FieldSettings() {
     setAttempt((n) => n + 1);
   }
 
+  function handleFieldUpdated(updated: FieldRead) {
+    setResult((old) =>
+      old?.key === key && old.loaded.status === "ready"
+        ? { key, loaded: { ...old.loaded, field: updated } }
+        : old,
+    );
+  }
+
   return (
     <section className="mx-auto max-w-3xl px-6 py-12">
       <h1 className="mb-8 text-3xl font-bold text-primary">Field settings</h1>
@@ -224,6 +244,13 @@ export default function FieldSettings() {
       {loaded.status === "ready" && fieldId !== null && (
         <div className="flex flex-col gap-6">
           <NameCard key={fieldId} field={loaded.field} />
+          {isOwner && (
+            <SowingScheduleCard
+              key={fieldId}
+              field={loaded.field}
+              onUpdated={handleFieldUpdated}
+            />
+          )}
           {loaded.allowed !== null && (
             <>
               <JoinCodeCard
@@ -317,6 +344,168 @@ function NameCard({ field }: { field: FieldRead }) {
           </form>
         ) : (
           <p className="text-sm">{field.name}</p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function SowingScheduleCard({
+  field,
+  onUpdated,
+}: {
+  field: FieldRead;
+  onUpdated: (field: FieldRead) => void;
+}) {
+  const demoDateReloads = useDemoDateReloads();
+  const [rangeAttempt, setRangeAttempt] = useState(0);
+  const [range, setRange] = useState<SowingRange | null>(null);
+  const [rangeError, setRangeError] = useState<string | null>(null);
+  const [sowing, setSowing] = useState<SowingInput | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  // Load the allowed autumn sowing range independently so a /settings/demo-date
+  // failure or demo-date change only affects this card, never the rest of the page.
+  useEffect(() => {
+    let cancelled = false;
+    getDemoDate().then(
+      (demoDate) => {
+        if (cancelled) return;
+        const nextRange = sowingRangeFor(demoDate);
+        setRange(nextRange);
+        setRangeError(null);
+        setSowing((prev) => prev ?? sowingFromField(field, nextRange));
+      },
+      (err: unknown) => {
+        if (cancelled) return;
+        setRangeError(
+          `The sowing dates could not be loaded: ${errorMessage(err)}`,
+        );
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+    // Only refetch when the demo date changes or the user clicks Try again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [demoDateReloads, rangeAttempt]);
+
+  const validationError =
+    range !== null && sowing !== null ? sowingError(sowing, range) : null;
+  const unchanged = sowing !== null && isSameSowing(sowing, field);
+  const savedOutsideSeason = unchanged && validationError !== null;
+
+  function updateSowing(next: SowingInput) {
+    setSowing(next);
+    setError(null);
+    setSavedNotice(false);
+  }
+
+  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (sowing === null || validationError !== null || unchanged) return;
+    setError(null);
+    setSavedNotice(false);
+    setSaving(true);
+    try {
+      const updated = await updateField(field.id, sowingBody(sowing));
+      setSowing((prev) =>
+        prev === null
+          ? prev
+          : updated.sowing_date !== null
+            ? { ...prev, mode: "date", date: updated.sowing_date }
+            : updated.sowing_window !== null
+              ? {
+                  ...prev,
+                  mode: "window",
+                  start: updated.sowing_window.start,
+                  end: updated.sowing_window.end,
+                }
+              : prev,
+      );
+      onUpdated(updated);
+      setSavedNotice(true);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Sowing schedule</CardTitle>
+        <CardDescription>
+          Set a fixed sowing date or a sowing window for winter wheat. Changing
+          the sowing schedule queues a new APSIM simulation.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {rangeError !== null && range === null ? (
+          <div className="flex flex-col items-start gap-3">
+            <p className="text-sm text-destructive" role="alert">
+              {rangeError}
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setRangeError(null);
+                setRangeAttempt((n) => n + 1);
+              }}
+            >
+              Try again
+            </Button>
+          </div>
+        ) : range === null || sowing === null ? (
+          <div className="flex min-h-20 items-center justify-center">
+            <Spinner className="size-6 text-primary" />
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {rangeError && (
+              <p className="text-sm text-destructive" role="alert">
+                {rangeError}
+              </p>
+            )}
+            {error && (
+              <p className="text-sm text-destructive" role="alert">
+                {error}
+              </p>
+            )}
+            {savedNotice && (
+              <p className="text-sm text-primary" role="status">
+                Sowing schedule saved. The simulation runs again for the new
+                schedule.{" "}
+                <Link
+                  to={`/fields/${field.id}`}
+                  className="font-medium underline underline-offset-4"
+                >
+                  View field overview
+                </Link>
+              </p>
+            )}
+            <SowingFields
+              sowing={sowing}
+              range={range}
+              onChange={updateSowing}
+              errorPrefix={
+                savedOutsideSeason
+                  ? "The saved schedule is outside this season."
+                  : null
+              }
+            />
+            <Button
+              type="submit"
+              disabled={saving || validationError !== null || unchanged}
+              className="sm:w-fit"
+            >
+              {saving ? "Saving..." : "Save sowing schedule"}
+            </Button>
+          </form>
         )}
       </CardContent>
     </Card>
