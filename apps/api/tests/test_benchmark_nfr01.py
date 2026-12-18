@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import http.client
 import importlib.util
 import json
+import ssl
 import sys
 from pathlib import Path
 from typing import Any
@@ -56,6 +58,7 @@ def _make_fake_request(
     first_ms: float = 1200.0,
     warm_ms: float = 85.0,
     fail_path: str | None = None,
+    fail_first_only_path: str | None = None,
 ) -> Any:
     """Build a fake HttpSession.request method for offline testing."""
     seen_endpoints: set[str] = set()
@@ -117,6 +120,13 @@ def _make_fake_request(
 
         if path not in seen_endpoints:
             seen_endpoints.add(path)
+            if fail_first_only_path and path == fail_first_only_path:
+                return bench.HttpResponse(
+                    status=500,
+                    headers={},
+                    body=b"Priming failed",
+                    elapsed_ms=first_ms,
+                )
             elapsed = first_ms
         else:
             elapsed = warm_ms
@@ -134,6 +144,7 @@ def _make_fake_request(
 def test_run_benchmark_passes_and_separates_cold_start(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    monkeypatch.setattr(bench.HttpSession, "connect", lambda self: None)
     monkeypatch.setattr(
         bench.HttpSession,
         "request",
@@ -194,6 +205,7 @@ def test_run_benchmark_passes_and_separates_cold_start(
 def test_run_benchmark_fails_when_warm_p95_exceeds_threshold(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(bench.HttpSession, "connect", lambda self: None)
     monkeypatch.setattr(
         bench.HttpSession,
         "request",
@@ -223,6 +235,7 @@ def test_run_benchmark_fails_when_warm_p95_exceeds_threshold(
 def test_run_benchmark_fails_on_http_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(bench.HttpSession, "connect", lambda self: None)
     monkeypatch.setattr(
         bench.HttpSession,
         "request",
@@ -250,3 +263,172 @@ def test_run_benchmark_fails_on_http_error(
         ]
     )
     assert exit_code == 1
+
+
+def test_run_benchmark_fails_when_priming_request_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(bench.HttpSession, "connect", lambda self: None)
+    monkeypatch.setattr(
+        bench.HttpSession,
+        "request",
+        _make_fake_request(
+            cold_ms=100.0,
+            first_ms=100.0,
+            warm_ms=50.0,
+            fail_first_only_path="/fields/1/overview",
+        ),
+    )
+
+    exit_code = bench.main(
+        [
+            "http://localhost:8000",
+            "--email",
+            "presenter@example.com",
+            "--password",
+            "secret-password",
+            "--field-id",
+            "1",
+            "--requests",
+            "3",
+            "--concurrent-requests",
+            "0",
+            "--format",
+            "json",
+        ]
+    )
+    assert exit_code == 1
+
+
+def test_probe_cold_start_redirect_hint(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_redirect(self: Any, method: str, path: str, **kwargs: Any) -> Any:
+        return bench.HttpResponse(
+            status=302,
+            headers={"location": "https://agri-api.example.run.app/api/health"},
+            body=b"",
+            elapsed_ms=20.0,
+        )
+
+    monkeypatch.setattr(bench.HttpSession, "request", fake_redirect)
+    with pytest.raises(bench.BenchmarkError, match=r"try using https://"):
+        bench.probe_cold_start("http://agri-api.example.run.app")
+
+
+def test_discover_fields_malformed_responses(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        bench.HttpSession,
+        "request",
+        lambda self, *a, **kw: bench.HttpResponse(
+            status=200, headers={}, body=b"not-json", elapsed_ms=10.0
+        ),
+    )
+    with pytest.raises(bench.BenchmarkError, match="non-JSON"):
+        bench.discover_fields("http://localhost:8000", "tok", None, False)
+
+    monkeypatch.setattr(
+        bench.HttpSession,
+        "request",
+        lambda self, *a, **kw: bench.HttpResponse(
+            status=200, headers={}, body=b'[{"name":"missing id"}]', elapsed_ms=10.0
+        ),
+    )
+    with pytest.raises(bench.BenchmarkError, match="malformed field entry"):
+        bench.discover_fields("http://localhost:8000", "tok", None, False)
+
+
+class _FakeResponse:
+    def __init__(
+        self,
+        status: int = 200,
+        headers: list[tuple[str, str]] | None = None,
+        body: bytes = b"{}",
+    ) -> None:
+        self.status = status
+        self._headers = headers or []
+        self._body = body
+
+    def read(self) -> bytes:
+        return self._body
+
+    def getheaders(self) -> list[tuple[str, str]]:
+        return self._headers
+
+
+def test_http_session_keepalive_retry_close_and_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    created: list[Any] = []
+    outcomes: list[Any] = [
+        _FakeResponse(200, [("Connection", "keep-alive")], b'{"n":1}'),
+        _FakeResponse(200, [("Connection", "close")], b'{"n":2}'),
+        http.client.RemoteDisconnected("stale"),
+        _FakeResponse(200, [], b'{"n":3}'),
+        TimeoutError("timed out"),
+        ssl.SSLError("tls failure"),
+    ]
+
+    class FakeHTTPConnection:
+        def __init__(self, host: str, port: int, timeout: float = 30.0) -> None:
+            self.host = host
+            self.port = port
+            self.timeout = timeout
+            self.sock: object | None = None
+            self.connect_calls = 0
+            self.closed = False
+            created.append(self)
+
+        def connect(self) -> None:
+            self.connect_calls += 1
+            self.sock = object()
+
+        def request(
+            self,
+            method: str,
+            url: str,
+            body: bytes | None = None,
+            headers: dict[str, str] | None = None,
+        ) -> None:
+            if self.sock is None:
+                self.connect()
+
+        def getresponse(self) -> _FakeResponse:
+            nxt = outcomes.pop(0)
+            if isinstance(nxt, BaseException):
+                raise nxt
+            return nxt
+
+        def close(self) -> None:
+            self.closed = True
+            self.sock = None
+
+    monkeypatch.setattr(http.client, "HTTPConnection", FakeHTTPConnection)
+
+    session = bench.HttpSession("http://localhost:8000", timeout=5.0)
+    # Pre-connect establishes the socket before request timing
+    session.connect()
+    assert len(created) == 1
+    assert created[0].connect_calls == 1
+
+    # First two requests reuse the same keep-alive connection; second gets Connection: close
+    r1 = session.request("GET", "/a")
+    r2 = session.request("GET", "/b")
+    assert r1.status == 200 and r2.status == 200
+    assert len(created) == 1
+    assert created[0].closed is True
+
+    # Next request opens a new connection, hits RemoteDisconnected, and retries on a fresh one
+    r3 = session.request("GET", "/c")
+    assert r3.status == 200
+    assert len(created) == 3
+    assert created[1].closed is True
+
+    # TimeoutError closes the connection and raises BenchmarkError (no raw traceback)
+    with pytest.raises(bench.BenchmarkError, match="timed out"):
+        session.request("GET", "/timeout")
+    assert created[2].closed is True
+
+    # ssl.SSLError also closes the connection and raises BenchmarkError
+    with pytest.raises(bench.BenchmarkError, match="tls failure"):
+        session.request("GET", "/ssl")
+    assert created[3].closed is True
+    session.close()

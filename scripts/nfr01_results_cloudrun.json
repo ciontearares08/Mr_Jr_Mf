@@ -1,0 +1,243 @@
+{
+  "timestamp_utc": "2026-12-18T07:44:50Z",
+  "target_url": "https://agri-api-oavl4u4fgq-lz.a.run.app",
+  "api_base_url": "https://agri-api-oavl4u4fgq-lz.a.run.app/api",
+  "cold_probe_path": "/api/health",
+  "cold_probe_status": 200,
+  "cold_probe_ms": 417.7966649999689,
+  "sequential_requests": 30,
+  "concurrent_requests": 30,
+  "concurrency": 4,
+  "threshold_ms": 2000.0,
+  "passed": true,
+  "fields": [
+    {
+      "field_id": 1,
+      "field_name": "Amager winter wheat",
+      "endpoints": [
+        {
+          "name": "overview",
+          "path": "/fields/1/overview",
+          "first_ms": 213.06558100013717,
+          "first_status": 200,
+          "sequential": {
+            "count": 30,
+            "errors": 0,
+            "min_ms": 123.91762500010373,
+            "p50_ms": 219.14406900009453,
+            "p95_ms": 283.0496915498768,
+            "p99_ms": 409.312943659752,
+            "max_ms": 446.44267199964816,
+            "mean_ms": 217.2107806666645
+          },
+          "concurrent": {
+            "count": 30,
+            "errors": 0,
+            "min_ms": 164.0744609999274,
+            "p50_ms": 220.1639205002266,
+            "p95_ms": 264.7277590001294,
+            "p99_ms": 286.84938593998595,
+            "max_ms": 290.6791880000128,
+            "mean_ms": 220.87145636670962
+          },
+          "passed": true
+        },
+        {
+          "name": "timeline",
+          "path": "/fields/1/timeline",
+          "first_ms": 205.61762100032865,
+          "first_status": 200,
+          "sequential": {
+            "count": 30,
+            "errors": 0,
+            "min_ms": 92.7989969995906,
+            "p50_ms": 123.89285450012721,
+            "p95_ms": 222.27333719990838,
+            "p99_ms": 230.90920116994766,
+            "max_ms": 234.42380599999524,
+            "mean_ms": 150.81791320005019
+          },
+          "concurrent": {
+            "count": 30,
+            "errors": 0,
+            "min_ms": 128.1389539999509,
+            "p50_ms": 211.83756149980582,
+            "p95_ms": 382.8745579499124,
+            "p99_ms": 465.0490481799853,
+            "max_ms": 475.90304000004835,
+            "mean_ms": 214.58211226668027
+          },
+          "passed": true
+        },
+        {
+          "name": "timeline/details",
+          "path": "/fields/1/timeline/details",
+          "first_ms": 1092.7907129998857,
+          "first_status": 200,
+          "sequential": {
+            "count": 30,
+            "errors": 0,
+            "min_ms": 203.42654599971866,
+            "p50_ms": 246.84842050010047,
+            "p95_ms": 533.4706588498873,
+            "p99_ms": 601.4586577798264,
+            "max_ms": 611.0756429998219,
+            "mean_ms": 305.58061530000487
+          },
+          "concurrent": {
+            "count": 30,
+            "errors": 0,
+            "min_ms": 623.2763550001437,
+            "p50_ms": 873.3821294999871,
+            "p95_ms": 1691.1812566499057,
+            "p99_ms": 1959.2117417201146,
+            "max_ms": 2006.8021430001863,
+            "mean_ms": 996.7770808666046
+          },
+          "passed": true
+        },
+        {
+          "name": "satellite (cached)",
+          "path": "/fields/1/satellite",
+          "first_ms": 194.47886799980552,
+          "first_status": 200,
+          "sequential": {
+            "count": 30,
+            "errors": 0,
+            "min_ms": 70.10714099988036,
+            "p50_ms": 101.4595485000882,
+            "p95_ms": 172.3689576000651,
+            "p99_ms": 184.3350483700624,
+            "max_ms": 184.41066500008674,
+            "mean_ms": 109.41751243335602
+          },
+          "concurrent": {
+            "count": 30,
+            "errors": 0,
+            "min_ms": 76.74121399986689,
+            "p50_ms": 105.68616399996245,
+            "p95_ms": 169.98776064967842,
+            "p99_ms": 171.39528596982927,
+            "max_ms": 171.66202999987945,
+            "mean_ms": 113.17819219993908
+          },
+          "passed": true
+        }
+      ]
+    },
+    {
+      "field_id": 2,
+      "field_name": "Flakkebjerg winter wheat",
+      "endpoints": [
+        {
+          "name": "overview",
+          "path": "/fields/2/overview",
+          "first_ms": 362.45551699994394,
+          "first_status": 200,
+          "sequential": {
+            "count": 30,
+            "errors": 0,
+            "min_ms": 129.19940400024643,
+            "p50_ms": 217.54106649996174,
+            "p95_ms": 238.9369120498486,
+            "p99_ms": 339.98532053986776,
+            "max_ms": 379.1581649998079,
+            "mean_ms": 210.05703223330178
+          },
+          "concurrent": {
+            "count": 30,
+            "errors": 0,
+            "min_ms": 149.82829400014452,
+            "p50_ms": 214.06941750001351,
+            "p95_ms": 301.62167790008397,
+            "p99_ms": 357.686883670126,
+            "max_ms": 360.83708900014244,
+            "mean_ms": 222.65456226667388
+          },
+          "passed": true
+        },
+        {
+          "name": "timeline",
+          "path": "/fields/2/timeline",
+          "first_ms": 194.7841649998736,
+          "first_status": 200,
+          "sequential": {
+            "count": 30,
+            "errors": 0,
+            "min_ms": 94.4162820001111,
+            "p50_ms": 219.4251154999165,
+            "p95_ms": 233.9462035497945,
+            "p99_ms": 332.02461814008996,
+            "max_ms": 370.35041900026044,
+            "mean_ms": 202.6303175999601
+          },
+          "concurrent": {
+            "count": 30,
+            "errors": 0,
+            "min_ms": 141.80012399992847,
+            "p50_ms": 217.4332779998167,
+            "p95_ms": 224.10836319997998,
+            "p99_ms": 226.52442605009128,
+            "max_ms": 227.3896860001514,
+            "mean_ms": 213.07129113330726
+          },
+          "passed": true
+        },
+        {
+          "name": "timeline/details",
+          "path": "/fields/2/timeline/details",
+          "first_ms": 957.9012420003892,
+          "first_status": 200,
+          "sequential": {
+            "count": 30,
+            "errors": 0,
+            "min_ms": 410.9420129998398,
+            "p50_ms": 594.3526910000401,
+            "p95_ms": 729.1727696998804,
+            "p99_ms": 802.1492882098984,
+            "max_ms": 825.0981629998932,
+            "mean_ms": 564.8662744000376
+          },
+          "concurrent": {
+            "count": 30,
+            "errors": 0,
+            "min_ms": 418.21456800016676,
+            "p50_ms": 892.533738000111,
+            "p95_ms": 1760.711937199903,
+            "p99_ms": 1799.626382290071,
+            "max_ms": 1806.8555310001102,
+            "mean_ms": 1075.6500807000218
+          },
+          "passed": true
+        },
+        {
+          "name": "satellite (cached)",
+          "path": "/fields/2/satellite",
+          "first_ms": 256.1951500001669,
+          "first_status": 200,
+          "sequential": {
+            "count": 30,
+            "errors": 0,
+            "min_ms": 71.85618499988777,
+            "p50_ms": 106.01627400001234,
+            "p95_ms": 156.05675315027838,
+            "p99_ms": 158.49918210998112,
+            "max_ms": 159.41553599986946,
+            "mean_ms": 110.87315769999198
+          },
+          "concurrent": {
+            "count": 30,
+            "errors": 0,
+            "min_ms": 76.76176099994336,
+            "p50_ms": 216.94678150015534,
+            "p95_ms": 351.44466114986693,
+            "p99_ms": 362.49591102993236,
+            "max_ms": 363.0759669999861,
+            "mean_ms": 203.29043516671845
+          },
+          "passed": true
+        }
+      ]
+    }
+  ]
+}

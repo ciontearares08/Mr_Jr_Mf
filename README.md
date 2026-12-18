@@ -74,7 +74,7 @@ SMOKE_EMAIL=test-user@example.com SMOKE_PASSWORD=... scripts/smoke.sh http://loc
 
 ## Latency benchmark (NFR-01)
 
-[scripts/benchmark_nfr01.py](scripts/benchmark_nfr01.py) measures response-time percentiles (min, p50, p95, p99, max) for `GET /fields/{id}/overview`, `/timeline`, `/timeline/details`, and `/satellite` (cached) using both sequential and light-concurrent warm requests, separating the initial cold-start probe and per-endpoint priming request from the warm distribution. It exits non-zero if any warm p95 exceeds `--threshold-ms` (default `2000` ms) or if any request fails. It uses only the Python 3 standard library.
+[scripts/benchmark_nfr01.py](scripts/benchmark_nfr01.py) measures response-time percentiles (min, p50, p95, p99, max) for `GET /fields/{id}/overview`, `/timeline`, `/timeline/details`, and `/satellite` (cached) using both sequential and light-concurrent warm requests, separating the initial cold-start probe and per-endpoint priming request from the warm distribution. It exits `0` on pass, `1` if any warm p95 exceeds `--threshold-ms` (default `2000` ms) or any request fails, and `2` on invalid CLI arguments. It uses only the Python 3 standard library.
 
 ```bash
 BENCH_EMAIL=presenter@example.com BENCH_PASSWORD=... \

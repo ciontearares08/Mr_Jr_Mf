@@ -15,7 +15,8 @@ Usage:
       python3 scripts/benchmark_nfr01.py https://agri-api-...run.app
 
 Exits 0 if all warm p95 latencies are <= --threshold-ms (default 2000 ms) and
-every request succeeds with HTTP 2xx; exits 1 otherwise.
+every request succeeds with HTTP 2xx; exits 1 on threshold failure or runtime/
+HTTP errors; exits 2 on invalid CLI arguments.
 """
 
 from __future__ import annotations
@@ -140,6 +141,19 @@ class HttpSession:
             )
         return self._conn
 
+    def connect(self) -> None:
+        """Eagerly establish the TCP/TLS connection before timing warm requests."""
+        conn = self._connect()
+        if conn.sock is not None:
+            return
+        try:
+            conn.connect()
+        except (OSError, http.client.HTTPException) as exc:
+            self.close()
+            raise BenchmarkError(
+                f"Failed to connect to {self.scheme}://{self.host}:{self.port}: {exc}"
+            ) from exc
+
     def close(self) -> None:
         if self._conn is not None:
             try:
@@ -191,6 +205,9 @@ class HttpSession:
                 last_exc = exc
                 if attempt + 1 >= attempts:
                     break
+            except (OSError, http.client.HTTPException) as exc:
+                self.close()
+                raise BenchmarkError(f"{method} {full_path} failed: {exc}") from exc
         raise BenchmarkError(
             f"{method} {full_path} failed after connection reset: {last_exc}"
         )
@@ -262,6 +279,13 @@ def probe_cold_start(
     finally:
         session.close()
     if not (200 <= resp.status < 300):
+        if resp.status in (301, 302, 307, 308):
+            location = resp.headers.get("location", "")
+            hint = " (try using https://)" if location.startswith("https://") else ""
+            raise BenchmarkError(
+                f"Health check GET {path} returned HTTP {resp.status} -> "
+                f"{location or 'redirect'}{hint}"
+            )
         snippet = resp.body[:200].decode("utf-8", errors="replace")
         raise BenchmarkError(
             f"Health check GET {path} returned HTTP {resp.status}: {snippet}"
@@ -292,7 +316,11 @@ def authenticate(
         session = HttpSession(candidate, timeout=timeout)
         try:
             resp = session.request(
-                "POST", "/auth/token", headers=headers, body=form_body
+                "POST",
+                "/auth/token",
+                headers=headers,
+                body=form_body,
+                retry_on_disconnect=False,
             )
         finally:
             session.close()
@@ -332,13 +360,24 @@ def discover_fields(
         if resp.status != 200:
             snippet = resp.body[:200].decode("utf-8", errors="replace")
             raise BenchmarkError(f"GET /fields returned HTTP {resp.status}: {snippet}")
-        fields_data: list[dict[str, Any]] = json.loads(resp.body.decode("utf-8"))
+        try:
+            fields_data: Any = json.loads(resp.body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise BenchmarkError(f"GET /fields returned non-JSON body: {exc}") from exc
+        if not isinstance(fields_data, list):
+            raise BenchmarkError("GET /fields response must be a JSON array")
         if not fields_data:
             raise BenchmarkError("No fields found for the authenticated user")
 
-        by_id = {
-            int(f["id"]): str(f.get("name", f"Field {f['id']}")) for f in fields_data
-        }
+        try:
+            by_id = {
+                int(f["id"]): str(f.get("name", f"Field {f['id']}"))
+                for f in fields_data
+            }
+        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+            raise BenchmarkError(
+                f"GET /fields response contained malformed field entry: {exc}"
+            ) from exc
 
         if requested_field_ids:
             selected: list[tuple[int, str]] = []
@@ -372,6 +411,10 @@ def run_sequential(
     errors = 0
     session = HttpSession(api_base_url, timeout=timeout)
     try:
+        try:
+            session.connect()
+        except BenchmarkError:
+            pass  # let each request attempt record its own error
         for _ in range(count):
             try:
                 resp = session.request("GET", path, headers=auth_headers)
@@ -407,11 +450,12 @@ def run_concurrent(
             local.session = sess
             with sessions_lock:
                 sessions.append(sess)
+        sess.connect()
         return sess
 
     def one_request(_: int) -> tuple[bool, float]:
-        sess = get_session()
         try:
+            sess = get_session()
             resp = sess.request("GET", path, headers=auth_headers)
             if 200 <= resp.status < 300:
                 return True, resp.elapsed_ms
@@ -653,7 +697,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--password",
         default=os.environ.get("BENCH_PASSWORD") or os.environ.get("SMOKE_PASSWORD"),
-        help="Account password (default: $BENCH_PASSWORD or $SMOKE_PASSWORD)",
+        help=(
+            "Account password; prefer $BENCH_PASSWORD or $SMOKE_PASSWORD "
+            "to avoid exposing secrets in shell history or process lists"
+        ),
     )
     parser.add_argument(
         "--field-id",
