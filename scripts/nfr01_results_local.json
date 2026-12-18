@@ -1,0 +1,129 @@
+{
+  "timestamp_utc": "2026-12-18T07:43:34Z",
+  "target_url": "http://127.0.0.1:8000",
+  "api_base_url": "http://127.0.0.1:8000",
+  "cold_probe_path": "/api/health",
+  "cold_probe_status": 200,
+  "cold_probe_ms": 1.7816210001910804,
+  "sequential_requests": 30,
+  "concurrent_requests": 30,
+  "concurrency": 4,
+  "threshold_ms": 2000.0,
+  "passed": true,
+  "fields": [
+    {
+      "field_id": 1,
+      "field_name": "Vestamager demo field",
+      "endpoints": [
+        {
+          "name": "overview",
+          "path": "/fields/1/overview",
+          "first_ms": 21.128905000296072,
+          "first_status": 200,
+          "sequential": {
+            "count": 30,
+            "errors": 0,
+            "min_ms": 12.826272999973298,
+            "p50_ms": 13.679292000006171,
+            "p95_ms": 15.002874149968193,
+            "p99_ms": 24.26153620004244,
+            "max_ms": 27.988622000066243,
+            "mean_ms": 14.154563200008852
+          },
+          "concurrent": {
+            "count": 30,
+            "errors": 0,
+            "min_ms": 20.053278999967006,
+            "p50_ms": 47.32236149970959,
+            "p95_ms": 113.04294705009852,
+            "p99_ms": 125.19640916986192,
+            "max_ms": 130.11626699972112,
+            "mean_ms": 54.98116316669742
+          },
+          "passed": true
+        },
+        {
+          "name": "timeline",
+          "path": "/fields/1/timeline",
+          "first_ms": 10.777554000014788,
+          "first_status": 200,
+          "sequential": {
+            "count": 30,
+            "errors": 0,
+            "min_ms": 8.37194499990801,
+            "p50_ms": 9.047360000067783,
+            "p95_ms": 9.815518300229087,
+            "p99_ms": 9.885034380176876,
+            "max_ms": 9.891176000110136,
+            "mean_ms": 9.077827200083751
+          },
+          "concurrent": {
+            "count": 30,
+            "errors": 0,
+            "min_ms": 16.263610999885714,
+            "p50_ms": 27.619229500032816,
+            "p95_ms": 35.41687170009027,
+            "p99_ms": 37.27749074026633,
+            "max_ms": 37.82057200032796,
+            "mean_ms": 27.33603780005372
+          },
+          "passed": true
+        },
+        {
+          "name": "timeline/details",
+          "path": "/fields/1/timeline/details",
+          "first_ms": 27.633486000013363,
+          "first_status": 200,
+          "sequential": {
+            "count": 30,
+            "errors": 0,
+            "min_ms": 23.928448999868124,
+            "p50_ms": 25.405524999996487,
+            "p95_ms": 91.53117444998315,
+            "p99_ms": 93.63247253019381,
+            "max_ms": 94.16251800030295,
+            "mean_ms": 32.183837266681316
+          },
+          "concurrent": {
+            "count": 30,
+            "errors": 0,
+            "min_ms": 48.7079019999328,
+            "p50_ms": 119.75190799989832,
+            "p95_ms": 174.40571150000324,
+            "p99_ms": 178.52031100993372,
+            "max_ms": 179.92586299988034,
+            "mean_ms": 126.27125796663374
+          },
+          "passed": true
+        },
+        {
+          "name": "satellite (cached)",
+          "path": "/fields/1/satellite",
+          "first_ms": 7.40581399986695,
+          "first_status": 200,
+          "sequential": {
+            "count": 30,
+            "errors": 0,
+            "min_ms": 2.728587000092375,
+            "p50_ms": 3.177887499987264,
+            "p95_ms": 3.400941349900677,
+            "p99_ms": 3.416057539971007,
+            "max_ms": 3.42158900002687,
+            "mean_ms": 3.161416533324276
+          },
+          "concurrent": {
+            "count": 30,
+            "errors": 0,
+            "min_ms": 7.1065889997044,
+            "p50_ms": 8.93675199995414,
+            "p95_ms": 12.998947100118128,
+            "p99_ms": 21.13725593000255,
+            "max_ms": 24.328816999968694,
+            "mean_ms": 9.896960500039617
+          },
+          "passed": true
+        }
+      ]
+    }
+  ]
+}

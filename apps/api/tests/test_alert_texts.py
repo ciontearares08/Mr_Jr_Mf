@@ -167,6 +167,7 @@ def overview(upcoming: list[SimpleNamespace], alerts: list[Alert]) -> SimpleName
             current=SimpleNamespace(name="Stem extension"), upcoming=upcoming
         ),
         alerts=SimpleNamespace(items=alerts),
+        satellite=None,
     )
 
 

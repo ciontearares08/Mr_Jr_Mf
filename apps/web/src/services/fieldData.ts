@@ -5,6 +5,7 @@ import { ApiError } from "./fields";
 // Generated from the API, run `make api-types` after a backend schema change
 type Schemas = components["schemas"];
 export type Overview = Schemas["Overview"];
+export type HealthSummary = Schemas["HealthSummary"];
 export type Timeline = Schemas["Timeline"];
 export type TimelineStage = Schemas["TimelineStage"];
 export type TimelineDetails = Schemas["TimelineDetails"];
@@ -83,19 +84,35 @@ export async function getTrendsPage(fieldId: string): Promise<TrendsPage> {
 }
 
 export type SatelliteObservation = Schemas["SatelliteObservationRead"];
-
-/* The check of the newest image against the simulation. The API sends null
-  until S6-38 is built; this is the shape from the plan, so the card already
-  shows it. Use the generated type once S6-38 adds it to the API. */
-export type SatelliteCheckStatus = "agrees" | "lower" | "higher" | "no_data";
-export type SatelliteCheck = { status: SatelliteCheckStatus };
-export type SatelliteSeries = Omit<Schemas["SatelliteSeries"], "check"> & {
-  check?: SatelliteCheck | null;
-};
+export type ConsistencyStatus = Schemas["ConsistencyStatus"];
+export type OverviewSatellite = Schemas["Satellite"];
+export type SatelliteSeries = Schemas["SatelliteSeries"];
+export type NdviRampStop = Schemas["NdviRampStop"];
 
 /* The field's clear Sentinel-2 dates up to the demo date, oldest first. The
   first call for a field can take several seconds, because the API downloads
   the season first. complete is false while some days are not downloaded. */
 export function getSatellite(fieldId: string): Promise<SatelliteSeries> {
   return getJson<SatelliteSeries>(`${fieldPath(fieldId)}/satellite`);
+}
+
+/* Per-pixel Sentinel-2 NDVI PNG for one clear date. Uses apiFetch so the
+  in-memory Bearer token and 401 refresh flow work just like JSON calls. */
+export async function getNdviMapBlob(
+  fieldId: string,
+  date: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const response = await apiFetch(
+    `${fieldPath(fieldId)}/satellite/ndvi-map?date=${encodeURIComponent(date)}`,
+    { signal },
+  );
+  if (!response.ok) {
+    const message =
+      response.status === 401
+        ? "You are logged out. Log in again."
+        : await errorDetail(response);
+    throw new ApiError(message, response.status);
+  }
+  return response.blob();
 }

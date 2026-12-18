@@ -54,14 +54,17 @@ def health_summary(
     )
     if row is None:
         queue(db, overview.field.id, key, user, overview)
-        return template
+        return template.model_copy(update={"pending": True})
     if row.status == SummaryStatus.done and row.text:
         return HealthSummary(
             updated_at=row.finished_at or updated_at,
             stale=stale,
             text=row.text,
             source=SummarySource.llm,
+            pending=False,
         )
+    if row.status in (SummaryStatus.queued, SummaryStatus.running):
+        return template.model_copy(update={"pending": True})
     return template
 
 

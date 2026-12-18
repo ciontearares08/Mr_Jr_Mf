@@ -32,6 +32,7 @@ gcloud services enable \
     artifactregistry.googleapis.com \
     cloudbuild.googleapis.com \
     compute.googleapis.com \
+    dns.googleapis.com \
     secretmanager.googleapis.com \
     iam.googleapis.com
 
@@ -59,13 +60,16 @@ if ! gcloud sql instances describe "${SQL_INSTANCE}" >/dev/null 2>&1; then
         --ssl-mode=ENCRYPTED_ONLY \
         --deletion-protection
 fi
-# Daily backups at 03:00 UTC, kept 7 days, stored only in the EU (the privacy
-# page says so). A patch and not a create flag, so a run on an instance that
-# exists also turns them on. Setting the same values again changes nothing.
+# Daily backups at 03:00 UTC, kept 7 days, with 7-day point-in-time recovery,
+# stored only in the EU (the privacy page says so). A patch and not a create
+# flag, so a run on an instance that exists also turns them on. Setting the
+# same values again changes nothing.
 gcloud sql instances patch "${SQL_INSTANCE}" \
     --backup-start-time=03:00 \
     --retained-backups-count=7 \
     --backup-location=eu \
+    --enable-point-in-time-recovery \
+    --retained-transaction-log-days=7 \
     --quiet
 if ! gcloud sql databases describe "${DB_NAME}" --instance="${SQL_INSTANCE}" >/dev/null 2>&1; then
     gcloud sql databases create "${DB_NAME}" --instance="${SQL_INSTANCE}"
@@ -212,5 +216,39 @@ for role in storage.objectViewer artifactregistry.writer logging.logWriter; do
         --role="roles/${role}" \
         --condition=None
 done
+
+echo "7. Internal networking for private Cloud Run services"
+# agri-sim and agri-llm use --ingress=internal so they cannot be reached from
+# the public internet. Private Google Access on the default subnet plus a
+# private Cloud DNS zone resolving *.run.app to private.googleapis.com
+# (199.36.153.8/30) lets the worker reach them through Direct VPC Egress with
+# --vpc-egress=private-ranges-only while still reaching external APIs (DMI)
+# directly without Cloud NAT. Assumes the project's default VPC exists; the
+# private run.app zone applies to the whole default VPC (public Cloud Run
+# services remain reachable through Private Google Access).
+gcloud compute networks subnets update "${VPC_SUBNET}" \
+    --region="${REGION}" \
+    --enable-private-ip-google-access
+if ! gcloud dns managed-zones describe "${DNS_RUN_APP_ZONE}" >/dev/null 2>&1; then
+    gcloud dns managed-zones create "${DNS_RUN_APP_ZONE}" \
+        --description="Route *.run.app to Private Google Access VIPs for internal Cloud Run ingress" \
+        --dns-name="run.app." \
+        --visibility=private \
+        --networks="${VPC_NETWORK}"
+fi
+if ! gcloud dns record-sets describe "run.app." --zone="${DNS_RUN_APP_ZONE}" --type=A >/dev/null 2>&1; then
+    gcloud dns record-sets create "run.app." \
+        --zone="${DNS_RUN_APP_ZONE}" \
+        --type=A \
+        --ttl=300 \
+        --rrdatas="199.36.153.8,199.36.153.9,199.36.153.10,199.36.153.11"
+fi
+if ! gcloud dns record-sets describe "*.run.app." --zone="${DNS_RUN_APP_ZONE}" --type=CNAME >/dev/null 2>&1; then
+    gcloud dns record-sets create "*.run.app." \
+        --zone="${DNS_RUN_APP_ZONE}" \
+        --type=CNAME \
+        --ttl=300 \
+        --rrdatas="run.app."
+fi
 
 echo "Done. Next: bash deploy/gcp/deploy.sh"

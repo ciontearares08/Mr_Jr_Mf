@@ -1,23 +1,22 @@
-import { useEffect, useRef, useState } from "react";
-import { Satellite } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  HelpCircle,
+  Satellite,
+  type LucideIcon,
+} from "lucide-react";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import StaleBadge from "@/components/StaleBadge";
 import { Spinner } from "@/components/ui/spinner";
+import type { SatelliteLoaded } from "@/hooks/useSatellite";
 import { formatMoment } from "@/lib/format";
 import { cn } from "cn";
 import {
-  getSatellite,
-  type SatelliteCheck,
-  type SatelliteCheckStatus,
+  type ConsistencyStatus,
+  type OverviewSatellite,
   type SatelliteObservation,
-  type SatelliteSeries,
 } from "@/services/fieldData";
-import { ApiError, DEMO_DATE_CHANGED } from "@/services/fields";
-
-/* While complete is false, or after a network or server error, load again
-  after this long, at most MAX_RETRIES times */
-const RETRY_MS = 15_000;
-const MAX_RETRIES = 4;
 
 // The four indices, with the meaning from the help page (S3-17)
 const INDICES: {
@@ -47,31 +46,29 @@ const INDICES: {
   },
 ];
 
-// Same tints as the alert cards, so the badge reads well on both themes
-const CHECK_BADGES: Record<
-  SatelliteCheckStatus,
-  { label: string; style: string }
+// Same tints as the alert cards, paired with an icon and text label (NFR-05)
+const CONSISTENCY_BADGES: Record<
+  ConsistencyStatus,
+  { label: string; style: string; Icon: LucideIcon; note: string }
 > = {
-  agrees: {
-    label: "Agrees",
+  on_track: {
+    label: "On track",
     style: "bg-emerald-500/20 text-emerald-800 dark:text-emerald-200",
+    Icon: CheckCircle2,
+    note: "Recent satellite greenness matches the simulated canopy growth.",
   },
-  lower: {
-    label: "Lower",
+  behind_model: {
+    label: "Behind model",
     style: "bg-amber-500/20 text-amber-800 dark:text-amber-200",
+    Icon: AlertTriangle,
+    note: "Recent satellite greenness is lower than expected for the simulated canopy.",
   },
-  higher: {
-    label: "Higher",
-    style: "bg-sky-500/20 text-sky-800 dark:text-sky-200",
+  not_enough_data: {
+    label: "Not enough data",
+    style: "bg-muted text-muted-foreground",
+    Icon: HelpCircle,
+    note: "Not enough recent clear satellite data or canopy growth to compare against the simulation.",
   },
-  no_data: { label: "No data", style: "bg-muted text-muted-foreground" },
-};
-
-const CHECK_TEXT: Record<SatelliteCheckStatus, string> = {
-  agrees: "The image agrees with the simulation.",
-  lower: "The image is lower than the simulation.",
-  higher: "The image is higher than the simulation.",
-  no_data: "No check against the simulation yet.",
 };
 
 function formatDate(date: string): string {
@@ -82,108 +79,42 @@ function formatDate(date: string): string {
   });
 }
 
-// null, a missing check and an unknown status all count as no data
-function checkStatus(
-  check: SatelliteCheck | null | undefined,
-): SatelliteCheckStatus {
-  const status = check?.status;
+function consistencyStatus(
+  overviewSatellite: OverviewSatellite | null | undefined,
+): ConsistencyStatus {
+  const status = overviewSatellite?.consistency;
   // hasOwnProperty, so a name like "constructor" is not taken as a status
-  return status && Object.prototype.hasOwnProperty.call(CHECK_BADGES, status)
+  return status &&
+    Object.prototype.hasOwnProperty.call(CONSISTENCY_BADGES, status)
     ? status
-    : "no_data";
+    : "not_enough_data";
 }
 
-function CheckBadge({ status }: { status: SatelliteCheckStatus }) {
-  const badge = CHECK_BADGES[status];
+function ConsistencyBadge({ status }: { status: ConsistencyStatus }) {
+  const { label, style, Icon, note } = CONSISTENCY_BADGES[status];
   return (
     <span
       className={cn(
-        "shrink-0 rounded-full px-3 py-1 text-xs font-semibold",
-        badge.style,
+        "inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold",
+        style,
       )}
-      title={CHECK_TEXT[status]}
+      title={note}
     >
-      {badge.label}
+      <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+      <span>{label}</span>
     </span>
   );
 }
 
-type Loaded = {
-  // The field the answer is for, so another field never shows it
-  fieldId: string;
-  data?: SatelliteSeries;
-  // Set when the last load failed; data, if any, is the last good answer
-  error?: string;
-  // True while the card loads again because complete was false or a load
-  // failed with a network or server error
-  waiting: boolean;
-};
-
-/* Load the field's satellite series on its own, so a slow first download
-  never holds up the rest of the overview. Loads again when the demo date
-  moves, and every RETRY_MS while complete is false, at most MAX_RETRIES
-  times. A failed load with a network or server error also loads again. */
-function useSatellite(fieldId: string | undefined): Loaded | null {
-  const [loaded, setLoaded] = useState<Loaded | null>(null);
-  const [reloads, setReloads] = useState(0);
-  const retries = useRef(0);
-
-  useEffect(() => {
-    retries.current = 0;
-  }, [fieldId]);
-
-  useEffect(() => {
-    const reload = () => {
-      retries.current = 0;
-      // Show the spinner, so images after the new demo date never show
-      setLoaded(null);
-      setReloads((n) => n + 1);
-    };
-    window.addEventListener(DEMO_DATE_CHANGED, reload);
-    return () => window.removeEventListener(DEMO_DATE_CHANGED, reload);
-  }, []);
-
-  useEffect(() => {
-    if (!fieldId) return;
-    let active = true;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    const loadAgain = () => {
-      retries.current += 1;
-      setReloads((n) => n + 1);
-    };
-
-    getSatellite(fieldId)
-      .then((data) => {
-        if (!active) return;
-        const waiting = !data.complete && retries.current < MAX_RETRIES;
-        setLoaded({ fieldId, data, waiting });
-        if (waiting) retry = setTimeout(loadAgain, RETRY_MS);
-      })
-      .catch((err: unknown) => {
-        if (!active) return;
-        const error = err instanceof Error ? err.message : "";
-        // A network or server error can pass, a 4xx answer will not
-        const lasting = err instanceof ApiError && err.status < 500;
-        const waiting = !lasting && retries.current < MAX_RETRIES;
-        // Keeps the last good answer on screen
-        setLoaded((previous) =>
-          previous?.fieldId === fieldId
-            ? { ...previous, error, waiting }
-            : { fieldId, error, waiting },
-        );
-        if (waiting) retry = setTimeout(loadAgain, RETRY_MS);
-      });
-
-    return () => {
-      active = false;
-      clearTimeout(retry);
-    };
-  }, [fieldId, reloads]);
-
-  return loaded !== null && loaded.fieldId === fieldId ? loaded : null;
-}
-
-function SatelliteBody({ loaded }: { loaded: Loaded | null }) {
+function SatelliteBody({
+  loaded,
+  selectedDate,
+  overviewSatellite,
+}: {
+  loaded: SatelliteLoaded | null;
+  selectedDate: string | null;
+  overviewSatellite: OverviewSatellite | null;
+}) {
   if (loaded === null) {
     return (
       <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -206,6 +137,12 @@ function SatelliteBody({ loaded }: { loaded: Loaded | null }) {
   if (!data) return errorLine;
 
   const newest = data.observations[data.observations.length - 1];
+  const shown =
+    (selectedDate
+      ? data.observations.find((o) => o.date === selectedDate)
+      : undefined) ?? newest;
+  const isNewest = Boolean(shown && newest && shown.date === newest.date);
+
   // While a failed load is tried again, the error line says so instead
   const downloading = waiting && error === undefined;
   const downloadNote = !data.complete && (
@@ -219,7 +156,7 @@ function SatelliteBody({ loaded }: { loaded: Loaded | null }) {
     </p>
   );
 
-  if (!newest) {
+  if (!shown) {
     return (
       <div className="space-y-3">
         <p className="text-sm text-muted-foreground">No satellite image yet.</p>
@@ -229,29 +166,52 @@ function SatelliteBody({ loaded }: { loaded: Loaded | null }) {
     );
   }
 
-  const status = checkStatus(data.check);
+  // The overview checks only the newest clear image, so an older date that
+  // the user picked on the map timeline shows no check.
+  const status =
+    overviewSatellite && isNewest ? consistencyStatus(overviewSatellite) : null;
+  const checkedDate = overviewSatellite?.observed_on ?? null;
+  const checkCaption =
+    checkedDate && checkedDate !== shown.date
+      ? `Checked against ${formatDate(checkedDate)}`
+      : "Check against the simulation";
+  const staleNote =
+    overviewSatellite?.stale && checkedDate
+      ? " The latest clear image is more than 21 days old."
+      : "";
+
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between gap-4">
         <div>
-          <p className="text-sm text-muted-foreground">Newest clear image</p>
-          <p className="font-medium">{formatDate(newest.date)}</p>
+          <p className="text-sm text-muted-foreground">Clear image</p>
+          <div className="flex items-center gap-2">
+            <p className="font-medium">{formatDate(shown.date)}</p>
+            {isNewest && (
+              <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+                Newest
+              </span>
+            )}
+          </div>
         </div>
-        <div className="flex flex-col items-end gap-1">
-          <CheckBadge status={status} />
-          <p className="text-xs text-muted-foreground">
-            Check against the simulation
-          </p>
-        </div>
+        {status && (
+          <div className="flex flex-col items-end gap-1">
+            <div className="flex items-center gap-1.5">
+              <ConsistencyBadge status={status} />
+              {overviewSatellite?.stale && <StaleBadge />}
+            </div>
+            <p className="text-xs text-muted-foreground">{checkCaption}</p>
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {INDICES.map(({ key, name, meaning }) => {
-          const value = newest[key];
+          const value = shown[key];
           return (
             <div key={key} className="rounded-lg bg-muted/50 p-3">
               <p className="text-sm text-muted-foreground">{name}</p>
-              <p className="text-lg font-semibold">
+              <p className="text-lg font-semibold tabular-nums">
                 {value === null ? "No value" : value.toFixed(2)}
               </p>
               <p className="mt-1 text-xs text-muted-foreground">{meaning}</p>
@@ -261,7 +221,8 @@ function SatelliteBody({ loaded }: { loaded: Loaded | null }) {
       </div>
 
       <p className="text-xs text-muted-foreground">
-        {CHECK_TEXT[status]} Means over the field from Sentinel-2.
+        {status && `${CONSISTENCY_BADGES[status].note}${staleNote} `}
+        Means over the field from Sentinel-2.
         {data.updated_at && ` Last updated ${formatMoment(data.updated_at)}.`}
       </p>
       {downloadNote}
@@ -271,12 +232,14 @@ function SatelliteBody({ loaded }: { loaded: Loaded | null }) {
 }
 
 export default function SatelliteCard({
-  fieldId,
+  loaded,
+  selectedDate,
+  overviewSatellite = null,
 }: {
-  fieldId: string | undefined;
+  loaded: SatelliteLoaded | null;
+  selectedDate: string | null;
+  overviewSatellite?: OverviewSatellite | null;
 }) {
-  const loaded = useSatellite(fieldId);
-
   return (
     <Card className="h-full">
       <CardHeader>
@@ -289,7 +252,11 @@ export default function SatelliteCard({
       </CardHeader>
 
       <CardContent>
-        <SatelliteBody loaded={loaded} />
+        <SatelliteBody
+          loaded={loaded}
+          selectedDate={selectedDate}
+          overviewSatellite={overviewSatellite}
+        />
       </CardContent>
     </Card>
   );

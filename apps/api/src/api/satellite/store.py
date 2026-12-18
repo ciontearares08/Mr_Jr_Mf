@@ -27,6 +27,7 @@ decides from clear_fraction which days are clear.
 """
 
 import datetime as dt
+import hashlib
 import logging
 import threading
 import time
@@ -34,12 +35,14 @@ from collections.abc import Iterator
 
 import httpx
 from geoalchemy2.shape import to_shape
-from sqlalchemy import update
+from shapely.geometry import Polygon
+from sqlalchemy import func, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from api.db.models.field import Field
+from api.db.models.satellite_ndvi_map import SatelliteNdviMap
 from api.db.models.satellite_observation import SatelliteObservation
 from api.satellite import indices, sentinel
 
@@ -62,6 +65,12 @@ ONE_DAY = dt.timedelta(days=1)
 _state_lock = threading.Lock()
 _downloading: set[int] = set()
 _retry_at: dict[int, float] = {}
+_inflight_maps: dict[tuple[int, dt.date], threading.Event] = {}
+_map_retry_at: dict[tuple[int, dt.date], float] = {}
+
+
+class FieldDeletedError(Exception):
+    """The field was deleted while a Copernicus download was in flight."""
 
 
 def season_start(field: Field) -> dt.date | None:
@@ -240,3 +249,110 @@ def update_observations(
     finally:
         _end_download(field_id, failed)
     return complete
+
+
+def outline_hash(polygon: Polygon) -> str:
+    """Stable hash of the render version and field geometry for PNG caching."""
+    return hashlib.sha256(
+        f"{sentinel.NDVI_RENDER_VERSION}:".encode() + polygon.wkb
+    ).hexdigest()
+
+
+def get_or_fetch_ndvi_map(
+    db: Session, field: Field, day: dt.date
+) -> SatelliteNdviMap | None:
+    """Return a cached or freshly downloaded per-pixel NDVI PNG for one date.
+
+    Returns None when no fresh cached image exists and Copernicus downloads are
+    disabled. Raises SentinelError or httpx.HTTPError when Copernicus fails or
+    the field is in failure backoff.
+    """
+    field_id = field.id
+    polygon = to_shape(field.geom)
+    expected_hash = outline_hash(polygon)
+
+    existing = db.get(SatelliteNdviMap, (field_id, day))
+    if existing is not None and existing.outline_hash == expected_hash:
+        return existing
+
+    if not sentinel.ENABLED:
+        return None
+
+    # End the transaction before waiting on another download or calling Copernicus.
+    db.commit()
+
+    key = (field_id, day)
+    wait_event: threading.Event | None = None
+    own_event: threading.Event | None = None
+    with _state_lock:
+        if key in _inflight_maps:
+            wait_event = _inflight_maps[key]
+        elif time.monotonic() < _map_retry_at.get(key, 0):
+            raise sentinel.SentinelError(
+                "Copernicus NDVI map download is waiting after an earlier failure"
+            )
+        else:
+            own_event = threading.Event()
+            _inflight_maps[key] = own_event
+
+    if wait_event is not None:
+        # Owner may take up to 3 timeouts (token + POST + 401 retry).
+        wait_event.wait(timeout=sentinel.REQUEST_TIMEOUT_SECONDS * 3)
+        cached = db.get(SatelliteNdviMap, key)
+        if cached is not None and cached.outline_hash == expected_hash:
+            return cached
+        raise sentinel.SentinelError("Concurrent NDVI map download did not succeed")
+
+    failed = False
+    try:
+        png, width, height = sentinel.fetch_ndvi_png(polygon, day)
+        stmt = (
+            insert(SatelliteNdviMap)
+            .values(
+                field_id=field_id,
+                date=day,
+                outline_hash=expected_hash,
+                png=png,
+                width=width,
+                height=height,
+            )
+            .on_conflict_do_update(
+                index_elements=[SatelliteNdviMap.field_id, SatelliteNdviMap.date],
+                set_={
+                    "outline_hash": expected_hash,
+                    "png": png,
+                    "width": width,
+                    "height": height,
+                    "fetched_at": func.now(),
+                },
+            )
+        )
+        db.execute(stmt)
+        db.commit()
+        saved = db.get(SatelliteNdviMap, key)
+        if saved is None:
+            # Another request deleted the field (and its maps, ON DELETE
+            # CASCADE) between the commit and this read
+            raise FieldDeletedError(f"Field {field_id} was deleted")
+        return saved
+    except (sentinel.SentinelError, httpx.HTTPError) as error:
+        failed = True
+        logger.warning(
+            "Sentinel-2 NDVI map download for field %s on %s failed: %s",
+            field_id,
+            day,
+            error,
+        )
+        raise
+    except IntegrityError as error:
+        db.rollback()
+        raise FieldDeletedError(f"Field {field_id} was deleted") from error
+    finally:
+        with _state_lock:
+            _inflight_maps.pop(key, None)
+            if failed:
+                _map_retry_at[key] = time.monotonic() + RETRY_AFTER_FAILURE_SECONDS
+            else:
+                _map_retry_at.pop(key, None)
+        if own_event is not None:
+            own_event.set()

@@ -135,3 +135,58 @@
     color-scheme: dark;
   }
 }
+
+/* Blend modes go on Leaflet pane divs because each pane is its own stacking context */
+.ndvi-hero .leaflet-ndvi-desat-pane {
+  mix-blend-mode: saturation;
+}
+
+.ndvi-hero .leaflet-ndvi-veil-pane {
+  mix-blend-mode: normal;
+}
+
+.dark .ndvi-hero .leaflet-ndvi-veil-pane {
+  mix-blend-mode: multiply;
+}
+
+.ndvi-hero .leaflet-ndvi-color-pane {
+  mix-blend-mode: color;
+  filter: saturate(1.25);
+}
+
+.ndvi-hero .leaflet-ndvi-tint-pane {
+  filter: saturate(1.25);
+}
+
+.ndvi-hero-vignette {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: 500;
+  background: radial-gradient(
+    120% 95% at 50% 50%,
+    transparent 55%,
+    rgb(70 50 20 / 0.08) 100%
+  );
+}
+
+.dark .ndvi-hero-vignette {
+  background: radial-gradient(
+    120% 95% at 50% 50%,
+    transparent 52%,
+    rgb(0 0 0 / 0.35) 100%
+  );
+}
+
+.ndvi-hero .leaflet-control-attribution {
+  background: rgb(0 0 0 / 0.45);
+  color: rgb(255 255 255 / 0.72);
+  font-size: 10px;
+  padding: 1px 6px;
+  border-top-left-radius: 6px;
+  backdrop-filter: blur(4px);
+}
+
+.ndvi-hero .leaflet-control-attribution a {
+  color: rgb(255 255 255 / 0.85);
+}

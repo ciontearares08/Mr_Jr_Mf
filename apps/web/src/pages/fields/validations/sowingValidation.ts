@@ -1,6 +1,7 @@
 import type { components } from "@/shared/api-types";
 
 type FieldCreate = components["schemas"]["FieldCreate"];
+type FieldRead = components["schemas"]["FieldRead"];
 
 export type SowingMode = "window" | "date";
 
@@ -110,4 +111,43 @@ export function describeSowing(sowing: SowingInput): string {
   return sowing.mode === "date"
     ? `Sown on ${formatDate(sowing.date)}`
     : `Sown on a day between ${formatDate(sowing.start)} and ${formatDate(sowing.end)}, picked by the simulation`;
+}
+
+// Build form state from a saved field, keeping sensible defaults for the inactive mode
+export function sowingFromField(
+  field: Pick<FieldRead, "sowing_date" | "sowing_window">,
+  range: SowingRange,
+): SowingInput {
+  const defaults = defaultSowing(range);
+  if (field.sowing_date !== null) {
+    return {
+      mode: "date",
+      date: field.sowing_date,
+      start: defaults.start,
+      end: defaults.end,
+    };
+  }
+  if (field.sowing_window !== null) {
+    return {
+      mode: "window",
+      date: defaults.date,
+      start: field.sowing_window.start,
+      end: field.sowing_window.end,
+    };
+  }
+  return defaults;
+}
+
+export function isSameSowing(
+  sowing: SowingInput,
+  field: Pick<FieldRead, "sowing_date" | "sowing_window">,
+): boolean {
+  if (sowing.mode === "date") {
+    return field.sowing_date === sowing.date && field.sowing_window === null;
+  }
+  return (
+    field.sowing_date === null &&
+    field.sowing_window?.start === sowing.start &&
+    field.sowing_window?.end === sowing.end
+  );
 }
