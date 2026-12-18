@@ -5,7 +5,7 @@ import {
   useState,
   type FormEvent,
 } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -17,7 +17,6 @@ import {
 } from "@/components/ui/card";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
@@ -56,16 +55,14 @@ import {
   type JoinCode,
   type Member,
 } from "@/services/sharing";
-import { cn } from "cn";
+import SowingFields from "./SowingFields";
 import {
-  formatDate,
   isSameSowing,
   sowingBody,
   sowingError,
   sowingFromField,
   sowingRangeFor,
   type SowingInput,
-  type SowingMode,
   type SowingRange,
 } from "./validations/sowingValidation";
 
@@ -76,24 +73,6 @@ const ROLE_LABEL: Record<FieldRole, string> = {
   owner: "Owner",
   viewer: "Viewer",
 };
-
-const SOWING_MODES: ReadonlyArray<{
-  mode: SowingMode;
-  label: string;
-  description: string;
-}> = [
-  {
-    mode: "window",
-    label: "Sowing window",
-    description:
-      "You plan to sow between two days. The simulation picks the day from the weather.",
-  },
-  {
-    mode: "date",
-    label: "Sowing date",
-    description: "You know the day you sow, or sowed, the field.",
-  },
-];
 
 type Loaded =
   | { status: "loading" }
@@ -106,7 +85,6 @@ type Loaded =
       // Only for owners, null for a viewer
       joinCode: JoinCode | null;
       allowed: AllowedEmail[] | null;
-      sowingRange: SowingRange | null;
     };
 
 function errorMessage(err: unknown): string {
@@ -129,13 +107,11 @@ async function load(fieldId: number): Promise<Loaded> {
       members,
       joinCode: null,
       allowed: null,
-      sowingRange: null,
     };
   }
-  const [joinCode, allowed, demoDate] = await Promise.all([
+  const [joinCode, allowed] = await Promise.all([
     getJoinCode(fieldId),
     getAllowedEmails(fieldId),
-    getDemoDate(),
   ]);
   return {
     status: "ready",
@@ -144,7 +120,6 @@ async function load(fieldId: number): Promise<Loaded> {
     members,
     joinCode,
     allowed,
-    sowingRange: sowingRangeFor(demoDate),
   };
 }
 
@@ -162,11 +137,10 @@ export default function FieldSettings() {
   const fieldId = id === null ? null : Number(id);
   // Changing it loads the page again (the Try again button)
   const [attempt, setAttempt] = useState(0);
-  const demoDateReloads = useDemoDateReloads();
   // A result belongs to one field and one attempt. A result for another key
   // is not shown, so moving to another field's settings shows the spinner
   // and never the old field's data.
-  const key = `${fieldId}:${attempt}:${demoDateReloads}`;
+  const key = `${fieldId}:${attempt}`;
   const [result, setResult] = useState<{ key: string; loaded: Loaded } | null>(
     null,
   );
@@ -270,11 +244,10 @@ export default function FieldSettings() {
       {loaded.status === "ready" && fieldId !== null && (
         <div className="flex flex-col gap-6">
           <NameCard key={fieldId} field={loaded.field} />
-          {isOwner && loaded.sowingRange !== null && (
+          {isOwner && (
             <SowingScheduleCard
-              key={key}
+              key={fieldId}
               field={loaded.field}
-              range={loaded.sowingRange}
               onUpdated={handleFieldUpdated}
             />
           )}
@@ -379,55 +352,81 @@ function NameCard({ field }: { field: FieldRead }) {
 
 function SowingScheduleCard({
   field,
-  range,
   onUpdated,
 }: {
   field: FieldRead;
-  range: SowingRange;
   onUpdated: (field: FieldRead) => void;
 }) {
-  const [sowing, setSowing] = useState<SowingInput>(() =>
-    sowingFromField(field, range),
-  );
-  const [saved, setSaved] = useState<FieldRead>(field);
+  const demoDateReloads = useDemoDateReloads();
+  const [rangeAttempt, setRangeAttempt] = useState(0);
+  const [range, setRange] = useState<SowingRange | null>(null);
+  const [rangeError, setRangeError] = useState<string | null>(null);
+  const [sowing, setSowing] = useState<SowingInput | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const validationError = sowingError(sowing, range);
-  const unchanged = isSameSowing(sowing, saved);
+  // Load the allowed autumn sowing range independently so a /settings/demo-date
+  // failure or demo-date change only affects this card, never the rest of the page.
+  useEffect(() => {
+    let cancelled = false;
+    getDemoDate().then(
+      (demoDate) => {
+        if (cancelled) return;
+        const nextRange = sowingRangeFor(demoDate);
+        setRange(nextRange);
+        setRangeError(null);
+        setSowing((prev) => prev ?? sowingFromField(field, nextRange));
+      },
+      (err: unknown) => {
+        if (cancelled) return;
+        setRangeError(
+          `The sowing dates could not be loaded: ${errorMessage(err)}`,
+        );
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+    // Only refetch when the demo date changes or the user clicks Try again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [demoDateReloads, rangeAttempt]);
+
+  const validationError =
+    range !== null && sowing !== null ? sowingError(sowing, range) : null;
+  const unchanged = sowing !== null && isSameSowing(sowing, field);
+  const savedOutsideSeason = unchanged && validationError !== null;
 
   function updateSowing(next: SowingInput) {
     setSowing(next);
     setError(null);
-    setNotice(null);
+    setSavedNotice(false);
   }
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (validationError !== null || unchanged) return;
+    if (sowing === null || validationError !== null || unchanged) return;
     setError(null);
-    setNotice(null);
+    setSavedNotice(false);
     setSaving(true);
     try {
       const updated = await updateField(field.id, sowingBody(sowing));
-      setSaved(updated);
       setSowing((prev) =>
-        updated.sowing_date !== null
-          ? { ...prev, mode: "date", date: updated.sowing_date }
-          : updated.sowing_window !== null
-            ? {
-                ...prev,
-                mode: "window",
-                start: updated.sowing_window.start,
-                end: updated.sowing_window.end,
-              }
-            : prev,
+        prev === null
+          ? prev
+          : updated.sowing_date !== null
+            ? { ...prev, mode: "date", date: updated.sowing_date }
+            : updated.sowing_window !== null
+              ? {
+                  ...prev,
+                  mode: "window",
+                  start: updated.sowing_window.start,
+                  end: updated.sowing_window.end,
+                }
+              : prev,
       );
       onUpdated(updated);
-      setNotice(
-        "Sowing schedule saved. A new APSIM simulation has been queued.",
-      );
+      setSavedNotice(true);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -445,124 +444,69 @@ function SowingScheduleCard({
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {error && (
+        {rangeError !== null && range === null ? (
+          <div className="flex flex-col items-start gap-3">
             <p className="text-sm text-destructive" role="alert">
-              {error}
+              {rangeError}
             </p>
-          )}
-          {notice && (
-            <p
-              className="text-sm text-primary"
-              role="status"
-              aria-live="polite"
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setRangeError(null);
+                setRangeAttempt((n) => n + 1);
+              }}
             >
-              {notice}
-            </p>
-          )}
-          <fieldset className="grid gap-2 sm:grid-cols-2">
-            <legend className="sr-only">Sowing date or window</legend>
-            {SOWING_MODES.map(({ mode, label, description }) => (
-              <label
-                key={mode}
-                className={cn(
-                  "flex cursor-pointer gap-3 rounded-lg border p-3 text-sm transition-colors",
-                  sowing.mode === mode
-                    ? "border-primary bg-primary/10"
-                    : "border-border hover:bg-muted",
-                )}
-              >
-                <input
-                  type="radio"
-                  name="sowingMode"
-                  value={mode}
-                  checked={sowing.mode === mode}
-                  onChange={() => updateSowing({ ...sowing, mode })}
-                  className="mt-0.5 accent-primary"
-                />
-                <span>
-                  <span className="block font-medium">{label}</span>
-                  <span className="block text-muted-foreground">
-                    {description}
-                  </span>
-                </span>
-              </label>
-            ))}
-          </fieldset>
-
-          {sowing.mode === "date" ? (
-            <div className="space-y-1.5">
-              <Label htmlFor="sowing-date">Sowing date</Label>
-              <Input
-                id="sowing-date"
-                type="date"
-                min={range.min}
-                max={range.max}
-                value={sowing.date}
-                aria-invalid={validationError !== null}
-                aria-describedby="sowing-help"
-                onChange={(e) =>
-                  updateSowing({ ...sowing, date: e.target.value })
-                }
-              />
-            </div>
-          ) : (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="sowing-start">First day</Label>
-                <Input
-                  id="sowing-start"
-                  type="date"
-                  min={range.min}
-                  max={range.max}
-                  value={sowing.start}
-                  aria-invalid={validationError !== null}
-                  aria-describedby="sowing-help"
-                  onChange={(e) =>
-                    updateSowing({ ...sowing, start: e.target.value })
-                  }
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="sowing-end">Last day</Label>
-                <Input
-                  id="sowing-end"
-                  type="date"
-                  min={range.min}
-                  max={range.max}
-                  value={sowing.end}
-                  aria-invalid={validationError !== null}
-                  aria-describedby="sowing-help"
-                  onChange={(e) =>
-                    updateSowing({ ...sowing, end: e.target.value })
-                  }
-                />
-              </div>
-            </div>
-          )}
-
-          <p
-            id="sowing-help"
-            className={cn(
-              "text-sm",
-              validationError === null
-                ? "text-muted-foreground"
-                : "text-destructive",
+              Try again
+            </Button>
+          </div>
+        ) : range === null || sowing === null ? (
+          <div className="flex min-h-20 items-center justify-center">
+            <Spinner className="size-6 text-primary" />
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {rangeError && (
+              <p className="text-sm text-destructive" role="alert">
+                {rangeError}
+              </p>
             )}
-            aria-live="polite"
-          >
-            {validationError ??
-              `Winter wheat is sown in autumn: ${formatDate(range.min)} to ${formatDate(range.max)}.`}
-          </p>
-
-          <Button
-            type="submit"
-            disabled={saving || validationError !== null || unchanged}
-            className="sm:w-fit"
-          >
-            {saving ? "Saving..." : "Save sowing schedule"}
-          </Button>
-        </form>
+            {error && (
+              <p className="text-sm text-destructive" role="alert">
+                {error}
+              </p>
+            )}
+            {savedNotice && (
+              <p className="text-sm text-primary" role="status">
+                Sowing schedule saved. The simulation runs again for the new
+                schedule.{" "}
+                <Link
+                  to={`/fields/${field.id}`}
+                  className="font-medium underline underline-offset-4"
+                >
+                  View field overview
+                </Link>
+              </p>
+            )}
+            <SowingFields
+              sowing={sowing}
+              range={range}
+              onChange={updateSowing}
+              errorPrefix={
+                savedOutsideSeason
+                  ? "The saved schedule is outside this season."
+                  : null
+              }
+            />
+            <Button
+              type="submit"
+              disabled={saving || validationError !== null || unchanged}
+              className="sm:w-fit"
+            >
+              {saving ? "Saving..." : "Save sowing schedule"}
+            </Button>
+          </form>
+        )}
       </CardContent>
     </Card>
   );
