@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from api.db.models.app_setting import AppSetting
 from api.db.models.field import Field
+from api.db.models.satellite_observation import SatelliteObservation
 from api.db.models.simulation import RunStatus, SimulationDaily, SimulationRun
 from api.db.models.weather_daily import WeatherDaily
 from api.jobs.field_jobs import current_inputs_hash
@@ -886,3 +887,165 @@ def test_the_409_says_when_the_newest_run_is_still_waiting(
 
     assert response.status_code == 409
     assert "The newest run is queued" in response.json()["detail"]
+
+
+# Satellite overview & consistency check (S6-37)
+
+
+def add_satellite_obs(
+    db: Session,
+    field_id: int,
+    date: dt.date,
+    *,
+    clear_fraction: float = 0.95,
+    ndvi: float | None = 0.72,
+    fetched_at: dt.datetime | None = None,
+) -> SatelliteObservation:
+    obs = SatelliteObservation(
+        field_id=field_id,
+        date=date,
+        clear_fraction=clear_fraction,
+        ndvi=ndvi,
+        fetched_at=fetched_at or dt.datetime(2026, 3, 14, 9, 0, tzinfo=dt.UTC),
+    )
+    db.add(obs)
+    db.flush()
+    return obs
+
+
+def test_overview_satellite_on_track(
+    client: TestClient,
+    db: Session,
+    field_id: int,
+    owner: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # /overview must never call Copernicus synchronously (NFR-01)
+    monkeypatch.setattr(
+        "api.satellite.sentinel.fetch_band_means",
+        lambda *args, **kwargs: pytest.fail("overview must not call Copernicus"),
+    )
+    add_run(db, field_id, uuid.uuid4())
+    # Clear image 5 days before DEMO_DATE (LAI ~ 3.0 -> expected NDVI ~ 0.73)
+    add_satellite_obs(
+        db, field_id, dt.date(2026, 3, 10), clear_fraction=0.95, ndvi=0.72
+    )
+    # Cloudy image more recently is ignored for observed_on/mean_ndvi
+    add_satellite_obs(
+        db, field_id, dt.date(2026, 3, 13), clear_fraction=0.40, ndvi=0.10
+    )
+    # Future clear image after DEMO_DATE is ignored
+    add_satellite_obs(
+        db, field_id, dt.date(2026, 3, 20), clear_fraction=0.98, ndvi=0.20
+    )
+
+    data = overview(client, field_id, owner)
+    sat = data["satellite"]
+
+    assert sat is not None
+    assert sat["observed_on"] == "2026-03-10"
+    assert sat["mean_ndvi"] == 0.72
+    assert sat["consistency"] == "on_track"
+    assert sat["stale"] is False
+    assert sat["weakest_area"] is None
+    assert (
+        sat["ndvi_image_url"]
+        == f"/fields/{field_id}/satellite/ndvi-map?date=2026-03-10"
+    )
+    assert sat["true_color_image_url"] is None
+    assert sat["image_bounds"] == [[55.4, 10.38], [55.41, 10.4]]
+    assert len(sat["legend"]) == 5
+
+
+def test_overview_satellite_behind_model(
+    client: TestClient, db: Session, field_id: int, owner: dict[str, str]
+) -> None:
+    add_run(db, field_id, uuid.uuid4())
+    # Simulated LAI on 2026-03-10 is ~3.0 (expected NDVI ~0.73); 0.35 is well below
+    add_satellite_obs(
+        db, field_id, dt.date(2026, 3, 10), clear_fraction=0.96, ndvi=0.35
+    )
+
+    data = overview(client, field_id, owner)
+    sat = data["satellite"]
+
+    assert sat is not None
+    assert sat["observed_on"] == "2026-03-10"
+    assert sat["mean_ndvi"] == 0.35
+    assert sat["consistency"] == "behind_model"
+    assert sat["stale"] is False
+    assert "10 March" in data["summary"]["text"]
+    assert "less green than expected" in data["summary"]["text"]
+
+
+def test_overview_satellite_not_enough_data_when_image_is_stale(
+    client: TestClient, db: Session, field_id: int, owner: dict[str, str]
+) -> None:
+    add_run(db, field_id, uuid.uuid4())
+    # 30 days before DEMO_DATE (exceeds MAX_IMAGE_AGE_DAYS = 21)
+    add_satellite_obs(
+        db, field_id, dt.date(2026, 2, 13), clear_fraction=0.95, ndvi=0.70
+    )
+
+    data = overview(client, field_id, owner)
+    sat = data["satellite"]
+
+    assert sat is not None
+    assert sat["observed_on"] == "2026-02-13"
+    assert sat["mean_ndvi"] == 0.7
+    assert sat["consistency"] == "not_enough_data"
+    assert sat["stale"] is True
+
+
+def test_overview_satellite_not_enough_data_when_lai_near_zero(
+    client: TestClient, db: Session, field_id: int, owner: dict[str, str]
+) -> None:
+    run = add_run(db, field_id, uuid.uuid4())
+    for row in run_days(db, run):
+        if row.date == dt.date(2026, 3, 10):
+            row.lai = 0.2
+    db.flush()
+    add_satellite_obs(
+        db, field_id, dt.date(2026, 3, 10), clear_fraction=0.95, ndvi=0.20
+    )
+
+    data = overview(client, field_id, owner)
+    sat = data["satellite"]
+
+    assert sat is not None
+    assert sat["observed_on"] == "2026-03-10"
+    assert sat["consistency"] == "not_enough_data"
+    assert sat["stale"] is False
+
+
+def test_overview_satellite_not_enough_data_when_only_cloudy_images(
+    client: TestClient, db: Session, field_id: int, owner: dict[str, str]
+) -> None:
+    add_run(db, field_id, uuid.uuid4())
+    add_satellite_obs(
+        db, field_id, dt.date(2026, 3, 12), clear_fraction=0.25, ndvi=None
+    )
+
+    data = overview(client, field_id, owner)
+    sat = data["satellite"]
+
+    assert sat is not None
+    assert sat["observed_on"] is None
+    assert sat["mean_ndvi"] is None
+    assert sat["ndvi_image_url"] is None
+    assert sat["consistency"] == "not_enough_data"
+    assert sat["stale"] is True
+
+
+def test_overview_satellite_ignores_prior_season_observations(
+    client: TestClient, db: Session, field_id: int, owner: dict[str, str]
+) -> None:
+    add_run(db, field_id, uuid.uuid4())
+    # Before sowing_window_start (2025-09-15)
+    add_satellite_obs(
+        db, field_id, dt.date(2025, 6, 15), clear_fraction=0.95, ndvi=0.75
+    )
+
+    data = overview(client, field_id, owner)
+
+    assert data["satellite"] is None

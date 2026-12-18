@@ -108,3 +108,34 @@ def test_a_text_that_stops_in_a_sentence_is_a_problem() -> None:
     assert "The last sentence does not end." in problems(
         "The wheat is in the leaf stage. Decide whether to", {}
     )
+
+
+def test_behind_model_satellite_produces_valid_template_and_facts() -> None:
+    overview = stub_overview()
+    overview.alerts.items = []
+    overview.satellite.consistency = "behind_model"
+    overview.satellite.mean_ndvi = 0.42
+    overview.satellite.weakest_area = None
+
+    template = field_summary(overview)
+    assert "12 June" in template
+    assert "less green than expected" in template
+    assert problems(template, summary_facts(overview)) == []
+
+    points = " ".join(key_points(overview)).lower()
+    assert "satellite image" in points
+    assert "less green" in points
+    assert "nothing needs action" not in points
+
+
+def test_stale_satellite_only_does_not_claim_weather_is_old() -> None:
+    overview = stub_overview()
+    overview.alerts.items = []
+    for part in (overview.stage, overview.alerts, overview.weather):
+        part.stale = False
+    overview.satellite.stale = True
+    overview.satellite.consistency = "not_enough_data"
+
+    points = " ".join(key_points(overview)).lower()
+    assert "satellite" in points
+    assert "weather data" not in points

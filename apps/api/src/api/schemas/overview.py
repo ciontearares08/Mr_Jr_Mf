@@ -197,7 +197,12 @@ class Overview(BaseModel):
     summary: HealthSummary | None = Field(
         description="The template text, or the LLM text once the worker wrote it (S6-13)"
     )
-    satellite: Satellite | None = Field(description="None until S6-37")
+    satellite: Satellite | None = Field(
+        description=(
+            "Latest stored Sentinel-2 observation and LAI consistency check, "
+            "or None when no satellite observations are stored"
+        )
+    )
     pending_job: PendingJob | None = Field(
         default=None,
         description=(

@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { Satellite } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  HelpCircle,
+  Satellite,
+  type LucideIcon,
+} from "lucide-react";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
@@ -7,8 +13,8 @@ import { formatMoment } from "@/lib/format";
 import { cn } from "cn";
 import {
   getSatellite,
-  type SatelliteCheck,
-  type SatelliteCheckStatus,
+  type ConsistencyStatus,
+  type OverviewSatellite,
   type SatelliteObservation,
   type SatelliteSeries,
 } from "@/services/fieldData";
@@ -47,31 +53,29 @@ const INDICES: {
   },
 ];
 
-// Same tints as the alert cards, so the badge reads well on both themes
-const CHECK_BADGES: Record<
-  SatelliteCheckStatus,
-  { label: string; style: string }
+// Same tints as the alert cards, paired with an icon and text label (NFR-05)
+const CONSISTENCY_BADGES: Record<
+  ConsistencyStatus,
+  { label: string; style: string; Icon: LucideIcon; note: string }
 > = {
-  agrees: {
-    label: "Agrees",
+  on_track: {
+    label: "On track",
     style: "bg-emerald-500/20 text-emerald-800 dark:text-emerald-200",
+    Icon: CheckCircle2,
+    note: "Recent satellite greenness matches the simulated canopy growth.",
   },
-  lower: {
-    label: "Lower",
+  behind_model: {
+    label: "Behind model",
     style: "bg-amber-500/20 text-amber-800 dark:text-amber-200",
+    Icon: AlertTriangle,
+    note: "Recent satellite greenness is lower than expected for the simulated canopy.",
   },
-  higher: {
-    label: "Higher",
-    style: "bg-sky-500/20 text-sky-800 dark:text-sky-200",
+  not_enough_data: {
+    label: "Not enough data",
+    style: "bg-muted text-muted-foreground",
+    Icon: HelpCircle,
+    note: "Not enough recent clear satellite data or canopy growth to compare against the simulation.",
   },
-  no_data: { label: "No data", style: "bg-muted text-muted-foreground" },
-};
-
-const CHECK_TEXT: Record<SatelliteCheckStatus, string> = {
-  agrees: "The image agrees with the simulation.",
-  lower: "The image is lower than the simulation.",
-  higher: "The image is higher than the simulation.",
-  no_data: "No check against the simulation yet.",
 };
 
 function formatDate(date: string): string {
@@ -82,28 +86,28 @@ function formatDate(date: string): string {
   });
 }
 
-// null, a missing check and an unknown status all count as no data
-function checkStatus(
-  check: SatelliteCheck | null | undefined,
-): SatelliteCheckStatus {
-  const status = check?.status;
-  // hasOwnProperty, so a name like "constructor" is not taken as a status
-  return status && Object.prototype.hasOwnProperty.call(CHECK_BADGES, status)
+function consistencyStatus(
+  overviewSatellite: OverviewSatellite | null | undefined,
+): ConsistencyStatus {
+  const status = overviewSatellite?.consistency;
+  return status &&
+    Object.prototype.hasOwnProperty.call(CONSISTENCY_BADGES, status)
     ? status
-    : "no_data";
+    : "not_enough_data";
 }
 
-function CheckBadge({ status }: { status: SatelliteCheckStatus }) {
-  const badge = CHECK_BADGES[status];
+function ConsistencyBadge({ status }: { status: ConsistencyStatus }) {
+  const { label, style, Icon, note } = CONSISTENCY_BADGES[status];
   return (
     <span
       className={cn(
-        "shrink-0 rounded-full px-3 py-1 text-xs font-semibold",
-        badge.style,
+        "inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold",
+        style,
       )}
-      title={CHECK_TEXT[status]}
+      title={note}
     >
-      {badge.label}
+      <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+      <span>{label}</span>
     </span>
   );
 }
@@ -183,7 +187,13 @@ function useSatellite(fieldId: string | undefined): Loaded | null {
   return loaded !== null && loaded.fieldId === fieldId ? loaded : null;
 }
 
-function SatelliteBody({ loaded }: { loaded: Loaded | null }) {
+function SatelliteBody({
+  loaded,
+  overviewSatellite,
+}: {
+  loaded: Loaded | null;
+  overviewSatellite?: OverviewSatellite | null;
+}) {
   if (loaded === null) {
     return (
       <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -229,7 +239,7 @@ function SatelliteBody({ loaded }: { loaded: Loaded | null }) {
     );
   }
 
-  const status = checkStatus(data.check);
+  const status = consistencyStatus(overviewSatellite);
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between gap-4">
@@ -238,7 +248,7 @@ function SatelliteBody({ loaded }: { loaded: Loaded | null }) {
           <p className="font-medium">{formatDate(newest.date)}</p>
         </div>
         <div className="flex flex-col items-end gap-1">
-          <CheckBadge status={status} />
+          <ConsistencyBadge status={status} />
           <p className="text-xs text-muted-foreground">
             Check against the simulation
           </p>
@@ -261,7 +271,7 @@ function SatelliteBody({ loaded }: { loaded: Loaded | null }) {
       </div>
 
       <p className="text-xs text-muted-foreground">
-        {CHECK_TEXT[status]} Means over the field from Sentinel-2.
+        {CONSISTENCY_BADGES[status].note} Means over the field from Sentinel-2.
         {data.updated_at && ` Last updated ${formatMoment(data.updated_at)}.`}
       </p>
       {downloadNote}
@@ -272,8 +282,10 @@ function SatelliteBody({ loaded }: { loaded: Loaded | null }) {
 
 export default function SatelliteCard({
   fieldId,
+  overviewSatellite,
 }: {
   fieldId: string | undefined;
+  overviewSatellite?: OverviewSatellite | null;
 }) {
   const loaded = useSatellite(fieldId);
 
@@ -289,7 +301,7 @@ export default function SatelliteCard({
       </CardHeader>
 
       <CardContent>
-        <SatelliteBody loaded={loaded} />
+        <SatelliteBody loaded={loaded} overviewSatellite={overviewSatellite} />
       </CardContent>
     </Card>
   );

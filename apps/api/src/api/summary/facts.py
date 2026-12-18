@@ -226,7 +226,11 @@ def stale_facts(o: Overview, compact: bool = False) -> list[Fact]:
         [", ".join(parts[:-1]), parts[-1]] if len(parts) > 1 else parts
     )
     verb = "is" if len(stale) == 1 else "are"
-    text = f"The {names} data {verb} {age} days old"
+    text = (
+        f"The {names} data {verb} {age} days old"
+        if age >= 0
+        else f"The {names} data {verb} out of date"
+    )
     if o.alerts.stale:
         # The alerts may be wrong or missing, so this comes first
         return [
@@ -242,12 +246,22 @@ def stale_facts(o: Overview, compact: bool = False) -> list[Fact]:
             s is not None
             and s.stale
             and s.consistency == ConsistencyStatus.behind_model
+            and s.observed_on is not None
         ):
             # One fact, so the LLM keeps the warning and the finding together
             if compact:
                 others = [p for p in parts if p != "satellite"]
-                listed = ", ".join(others[:-1]) + f" and {others[-1]}"
-                text = f"The {listed} data are {age} days old"
+                listed = (
+                    ", ".join(others[:-1]) + f" and {others[-1]}"
+                    if len(others) > 1
+                    else others[0]
+                )
+                other_verb = "is" if len(others) == 1 else "are"
+                text = (
+                    f"The {listed} data {other_verb} {age} days old"
+                    if age >= 0
+                    else f"The {listed} data {other_verb} out of date"
+                )
             return [
                 Fact(
                     97,
@@ -260,8 +274,14 @@ def stale_facts(o: Overview, compact: bool = False) -> list[Fact]:
                 )
             ]
         return [Fact(97, f"{text}, so check the field yourself.")]
-    # Only the weather is old
-    return [Fact(WEATHER_NOTE, WEATHER_TEXT.format(age=age))]
+    if parts == ["weather"]:
+        weather_text = (
+            WEATHER_TEXT.format(age=age)
+            if age >= 0
+            else "The weather data are out of date, so today's weather is not known."
+        )
+        return [Fact(WEATHER_NOTE, weather_text)]
+    return [Fact(WEATHER_NOTE, f"{text}.")]
 
 
 def stage_fact(o: Overview) -> Fact | None:
@@ -336,7 +356,11 @@ def candidate_facts(o: Overview, compact: bool = False) -> list[Fact]:
             facts.append(stage)
 
     s = o.satellite
-    behind = s is not None and s.consistency == ConsistencyStatus.behind_model
+    behind = (
+        s is not None
+        and s.consistency == ConsistencyStatus.behind_model
+        and s.observed_on is not None
+    )
     if behind and not (s.stale and o.stage.stale):
         walk = ", so walk the weakest part of the field" if s.weakest_area else ""
         facts.append(

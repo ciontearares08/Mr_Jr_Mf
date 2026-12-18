@@ -113,7 +113,10 @@ export default function GetField() {
         while the field has no results yet (409). It loads on its own, the
         first download can take a few seconds. */}
       {validFieldId !== null && result.status !== "error" && (
-        <SatelliteCard fieldId={id} />
+        <SatelliteCard
+          fieldId={id}
+          overviewSatellite={ready?.data.overview.satellite ?? null}
+        />
       )}
 
       {ready && <SeasonCharts details={ready.data.details} />}
