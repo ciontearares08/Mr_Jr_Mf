@@ -6,11 +6,13 @@ on:
   pull_request:
     paths:
       - "apps/web/**"
+      - "apps/api/**"
       - ".github/workflows/web.yml"
   push:
     branches: [main]
     paths:
       - "apps/web/**"
+      - "apps/api/**"
       - ".github/workflows/web.yml"
 
 concurrency:
@@ -52,5 +54,55 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Tests
+        run: npm test
+
       - name: Build
         run: npm run build
+
+  api-types-freshness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: .
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: apps/api/uv.lock
+          python-version-file: apps/api/.python-version
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install API dependencies
+        run: cd apps/api && uv sync --locked
+
+      - name: Install web dependencies
+        run: cd apps/web && npm ci --no-audit --no-fund
+
+      - name: Check api-types.ts matches FastAPI OpenAPI schema
+        run: |
+          set -euo pipefail
+          tmp_openapi=$(mktemp)
+          tmp_types=$(mktemp)
+          trap 'rm -f "$tmp_openapi" "$tmp_types"' EXIT
+          (
+            cd apps/api
+            APP_ENV=development \
+            DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5432/agriculture" \
+            JWT_SECRET_KEY="ci-only-not-a-secret" \
+            uv run python -c "import json, sys; from api.main import app; json.dump(app.openapi(), sys.stdout)" > "$tmp_openapi"
+          )
+          (cd apps/web && npx --no-install openapi-typescript "$tmp_openapi" -o "$tmp_types")
+          if ! diff -u apps/web/src/shared/api-types.ts "$tmp_types"; then
+            echo "::error::apps/web/src/shared/api-types.ts is out of date with apps/api. Run 'make api-types' and commit the updated file."
+            exit 1
+          fi

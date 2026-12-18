@@ -12,7 +12,7 @@ require = @command -v $(1) >/dev/null 2>&1 || { echo "error: '$(1)' not found. $
 .DEFAULT_GOAL := help
 .PHONY: help api-setup api-install api-dev worker-dev api-lint api-format api-test api-check \
 	sim-setup sim-install sim-dev sim-lint sim-format sim-test sim-check \
-	migration migrate migrate-down db-reset db-seed db-demo-seed db-fresh db-nuke web-setup web-dev web-lint web-typecheck web-build web-check api-types \
+	migration migrate migrate-down db-reset db-seed db-demo-seed db-fresh db-nuke web-setup web-dev web-lint web-typecheck web-test web-build web-check api-types \
 	up down logs hooks
 
 help: ## Show this help
@@ -125,11 +125,15 @@ web-typecheck: ## Type-check with tsc
 	$(call require,npm,$(WEB_HINT))
 	cd $(WEB) && npm run typecheck
 
+web-test: ## Run frontend tests with Vitest
+	$(call require,npm,$(WEB_HINT))
+	cd $(WEB) && npm test
+
 web-build: ## Production build
 	$(call require,npm,$(WEB_HINT))
 	cd $(WEB) && npm run build
 
-web-check: web-lint web-typecheck web-build ## Everything CI runs for the web app
+web-check: web-lint web-typecheck web-test web-build ## Everything CI runs for the web app
 
 api-types: ## Regenerate src/shared/api-types.ts from the running API, override with url=...
 	$(call require,npm,$(WEB_HINT))
