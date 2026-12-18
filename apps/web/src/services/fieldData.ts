@@ -84,15 +84,9 @@ export async function getTrendsPage(fieldId: string): Promise<TrendsPage> {
 }
 
 export type SatelliteObservation = Schemas["SatelliteObservationRead"];
-
-/* The check of the newest image against the simulation. The API sends null
-  until S6-38 is built; this is the shape from the plan, so the card already
-  shows it. Use the generated type once S6-38 adds it to the API. */
-export type SatelliteCheckStatus = "agrees" | "lower" | "higher" | "no_data";
-export type SatelliteCheck = { status: SatelliteCheckStatus };
-export type SatelliteSeries = Omit<Schemas["SatelliteSeries"], "check"> & {
-  check?: SatelliteCheck | null;
-};
+export type ConsistencyStatus = Schemas["ConsistencyStatus"];
+export type OverviewSatellite = Schemas["Satellite"];
+export type SatelliteSeries = Schemas["SatelliteSeries"];
 
 /* The field's clear Sentinel-2 dates up to the demo date, oldest first. The
   first call for a field can take several seconds, because the API downloads

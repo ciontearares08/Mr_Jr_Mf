@@ -10,7 +10,7 @@ import datetime as dt
 
 from api.alerts.rules import AlertDict
 from api.results import stage_defs
-from api.schemas.overview import AlertRule, Overview
+from api.schemas.overview import AlertRule, ConsistencyStatus, Overview
 
 
 def day_month(day: dt.date) -> str:
@@ -100,5 +100,16 @@ def field_summary(overview: Overview) -> str:
         sentences.append(f"{most_severe.title}: {most_severe.reason}")
     else:
         sentences.append("There are no open alerts.")
+
+    satellite = overview.satellite
+    if (
+        satellite is not None
+        and satellite.consistency == ConsistencyStatus.behind_model
+        and satellite.observed_on is not None
+    ):
+        sentences.append(
+            f"The {day_month(satellite.observed_on)} satellite image shows "
+            "the crop less green than expected."
+        )
 
     return " ".join(sentences)

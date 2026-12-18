@@ -3,12 +3,12 @@
 These routes replace /stub/overview, /stub/timeline and /stub/timeline/details
 and return the same models. Today is the demo date D from app_settings.
 
-The overview rates its metrics with api.crop.ratings (S5-32) and runs the
-alert rules on the job's daily rows (S6-31, api.alerts.engine). Both are
-worked out on each read, so no table stores them. A metric is not rated when
-it has no value, and the water ratings and alerts need a known soil
-(api.crop.soils). Parts that do not exist yet are empty: no summary (S9-05)
-and no satellite data (S6-37).
+The overview rates its metrics with api.crop.ratings (S5-32), runs the
+alert rules on the job's daily rows (S6-31, api.alerts.engine), and compares
+stored clear Sentinel-2 NDVI against simulated LAI (S6-37,
+api.satellite.consistency). All are worked out on each read, so no table
+stores them. A metric is not rated when it has no value, and the water
+ratings and alerts need a known soil (api.crop.soils).
 """
 
 import datetime as dt
@@ -48,6 +48,7 @@ from api.results import (
     timeline_days,
 )
 from api.routers.auth import CurrentUser, DbSession
+from api.satellite.consistency import satellite_overview
 from api.schemas.common import FloatRange, Rating, Stage
 from api.schemas.job import JobStatus, PendingJob
 from api.schemas.overview import (
@@ -248,7 +249,7 @@ def field_overview(field_id: int, user: CurrentUser, db: DbSession) -> Overview:
             items=field_alerts(job, demo_date, soil),
         ),
         summary=None,
-        satellite=None,
+        satellite=satellite_overview(db, field, demo_date, series),
         pending_job=pending,
     )
     # Made from the finished overview, so the summary sees all of its facts

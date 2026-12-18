@@ -81,8 +81,11 @@ def ndvi_label(overview: Overview, ndvi: float | None) -> str | None:
     """The legend label of an NDVI value, e.g. Moderate."""
     if ndvi is None or overview.satellite is None:
         return None
-    for entry in overview.satellite.legend:
-        if entry.min <= ndvi < entry.max:
+    legend = overview.satellite.legend
+    for i, entry in enumerate(legend):
+        if entry.min <= ndvi < entry.max or (
+            i == len(legend) - 1 and ndvi == entry.max
+        ):
             return entry.label
     return None
 

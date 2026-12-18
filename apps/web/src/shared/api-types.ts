@@ -1556,7 +1556,7 @@ export interface components {
             alerts: components["schemas"]["Alerts"];
             /** @description The template text, or the LLM text once the worker wrote it (S6-13) */
             summary: components["schemas"]["HealthSummary"] | null;
-            /** @description None until S6-37 */
+            /** @description Latest stored Sentinel-2 observation and LAI consistency check, or None when no satellite observations are stored */
             satellite: components["schemas"]["Satellite"] | null;
             /** @description The field's newest job when it is newer than these results: poll it while it is queued or running, show its error when it failed. None when these results are from the newest job. */
             pending_job?: components["schemas"]["PendingJob"] | null;
