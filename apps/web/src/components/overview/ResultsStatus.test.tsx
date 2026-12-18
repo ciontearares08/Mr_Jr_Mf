@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -117,7 +117,8 @@ describe("ResultsStatus", () => {
     });
 
     it("hides the start button for viewers", async () => {
-      mockGetField.mockResolvedValue(makeField("viewer"));
+      const fieldPromise = Promise.resolve(makeField("viewer"));
+      mockGetField.mockReturnValue(fieldPromise);
 
       render(
         <ResultsPlaceholder
@@ -133,6 +134,9 @@ describe("ResultsStatus", () => {
 
       await waitFor(() => {
         expect(mockGetField).toHaveBeenCalledWith("42");
+      });
+      await act(async () => {
+        await fieldPromise;
       });
       expect(
         screen.queryByRole("button", { name: "Start simulation" }),

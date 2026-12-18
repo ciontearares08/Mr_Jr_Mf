@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -101,7 +101,7 @@ describe("FieldTrends", () => {
       updated_at: "2026-05-15T11:00:00Z",
     });
 
-    renderTrends();
+    const { container } = renderTrends();
 
     expect(
       await screen.findByText("Modelled LAI vs Sentinel-2 NDVI"),
@@ -147,6 +147,9 @@ describe("FieldTrends", () => {
     expect(screen.getByText("Sentinel-2 NDVI")).toBeInTheDocument();
     expect(screen.getByText("Mean temp (°C)")).toBeInTheDocument();
     expect(screen.getByText("Rainfall (mm)")).toBeInTheDocument();
+
+    // Verify both clear-sky Sentinel-2 NDVI points are actually plotted on the chart
+    expect(container.querySelectorAll(".recharts-line-dot")).toHaveLength(2);
   });
 
   it("shows fallback notice when Sentinel-2 loading fails (NFR-02, FR-15)", async () => {
@@ -170,19 +173,32 @@ describe("FieldTrends", () => {
       details: makeDetails(),
       pending_job: null,
     });
-    mockGetSatellite.mockResolvedValue({
+    const satellitePromise = Promise.resolve<SatelliteSeries>({
       observations: [],
       complete: true,
       updated_at: null,
     });
+    mockGetSatellite.mockReturnValue(satellitePromise);
 
     renderTrends();
+
+    await waitFor(() => {
+      expect(mockGetSatellite).toHaveBeenCalledWith("7");
+    });
+    await act(async () => {
+      await satellitePromise;
+    });
 
     expect(
       await screen.findByText(
         "No clear Sentinel-2 day is stored for this field yet, so only the APSIM LAI shows.",
       ),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        "The Sentinel-2 data did not load, so only the APSIM LAI shows.",
+      ),
+    ).not.toBeInTheDocument();
   });
 
   it("shows missing-data fallbacks when nitrogen, soil water layers, and DMI weather are absent", async () => {
