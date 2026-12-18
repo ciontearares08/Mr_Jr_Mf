@@ -99,6 +99,8 @@ describe("FieldTrends", () => {
       ],
       complete: true,
       updated_at: "2026-05-15T11:00:00Z",
+      ndvi_map_available: false,
+      ndvi_ramp: [],
     });
 
     const { container } = renderTrends();
@@ -177,6 +179,8 @@ describe("FieldTrends", () => {
       observations: [],
       complete: true,
       updated_at: null,
+      ndvi_map_available: false,
+      ndvi_ramp: [],
     });
     mockGetSatellite.mockReturnValue(satellitePromise);
 
@@ -226,6 +230,8 @@ describe("FieldTrends", () => {
       observations: [],
       complete: true,
       updated_at: null,
+      ndvi_map_available: false,
+      ndvi_ramp: [],
     });
 
     renderTrends();
