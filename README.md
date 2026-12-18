@@ -72,6 +72,17 @@ SMOKE_EMAIL=test-user@example.com SMOKE_PASSWORD=... scripts/smoke.sh http://loc
 - The worker and the sim must run, or the job never finishes. The script waits up to `SMOKE_TIMEOUT` seconds (default 600).
 - The base URL defaults to `http://localhost:8000`. For the cloud, pass the API URL.
 
+## Latency benchmark (NFR-01)
+
+[scripts/benchmark_nfr01.py](scripts/benchmark_nfr01.py) measures response-time percentiles (min, p50, p95, p99, max) for `GET /fields/{id}/overview`, `/timeline`, `/timeline/details`, and `/satellite` (cached) using both sequential and light-concurrent warm requests, separating the initial cold-start probe and per-endpoint priming request from the warm distribution. It exits non-zero if any warm p95 exceeds `--threshold-ms` (default `2000` ms) or if any request fails. It uses only the Python 3 standard library.
+
+```bash
+BENCH_EMAIL=presenter@example.com BENCH_PASSWORD=... \
+  python3 scripts/benchmark_nfr01.py https://agri-api-...run.app --all-fields
+```
+
+Latest measured numbers (Cloud Run and local) are recorded in [scripts/nfr01_results.md](scripts/nfr01_results.md).
+
 # Deploy
 
 The app runs on Google Cloud in `europe-north1` (Finland), chosen in S3-07. The scripts in [deploy/](deploy/) do every step, so anyone with access to the project can repeat it.
