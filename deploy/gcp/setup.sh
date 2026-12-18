@@ -216,11 +216,13 @@ done
 
 echo "7. Internal networking for private Cloud Run services"
 # agri-sim and agri-llm use --ingress=internal so they cannot be reached from
-# the public internet. Private Google Access on the subnet plus a private Cloud
-# DNS zone resolving *.run.app to private.googleapis.com (199.36.153.8/30)
-# lets the worker reach them through Direct VPC Egress with
+# the public internet. Private Google Access on the default subnet plus a
+# private Cloud DNS zone resolving *.run.app to private.googleapis.com
+# (199.36.153.8/30) lets the worker reach them through Direct VPC Egress with
 # --vpc-egress=private-ranges-only while still reaching external APIs (DMI)
-# directly without Cloud NAT.
+# directly without Cloud NAT. Assumes the project's default VPC exists; the
+# private run.app zone applies to the whole default VPC (public Cloud Run
+# services remain reachable through Private Google Access).
 gcloud compute networks subnets update "${VPC_SUBNET}" \
     --region="${REGION}" \
     --enable-private-ip-google-access
