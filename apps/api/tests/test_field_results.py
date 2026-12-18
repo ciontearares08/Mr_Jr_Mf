@@ -28,6 +28,14 @@ from api.results import (
     stage_dates,
     timeline_days,
 )
+from api.satellite.consistency import (
+    BEHIND_MODEL_NDVI_MARGIN,
+    MAX_IMAGE_AGE_DAYS,
+    MIN_LAI_FOR_CHECK,
+    evaluate_consistency,
+    expected_ndvi_for_lai,
+)
+from api.schemas.overview import ConsistencyStatus
 
 SQUARE = [
     [10.38, 55.40],
@@ -948,11 +956,9 @@ def test_overview_satellite_on_track(
     assert sat["consistency"] == "on_track"
     assert sat["stale"] is False
     assert sat["weakest_area"] is None
-    assert (
-        sat["ndvi_image_url"]
-        == f"/fields/{field_id}/satellite/ndvi-map?date=2026-03-10"
-    )
+    assert sat["ndvi_image_url"] is None
     assert sat["true_color_image_url"] is None
+    assert sat["updated_at"].startswith("2026-03-10")
     assert sat["image_bounds"] == [[55.4, 10.38], [55.41, 10.4]]
     assert len(sat["legend"]) == 5
 
@@ -1049,3 +1055,62 @@ def test_overview_satellite_ignores_prior_season_observations(
     data = overview(client, field_id, owner)
 
     assert data["satellite"] is None
+
+
+def test_overview_satellite_none_when_no_observations(
+    client: TestClient, db: Session, field_id: int, owner: dict[str, str]
+) -> None:
+    add_run(db, field_id, uuid.uuid4())
+
+    data = overview(client, field_id, owner)
+
+    assert data["satellite"] is None
+
+
+def test_evaluate_consistency_boundaries() -> None:
+    demo = dt.date(2026, 4, 15)
+    expected_at_min_lai = expected_ndvi_for_lai(MIN_LAI_FOR_CHECK)
+    expected_at_2 = expected_ndvi_for_lai(2.0)
+
+    # Exact age boundary: 21 days is still recent, 22 days is not_enough_data
+    assert (
+        evaluate_consistency(
+            expected_at_2,
+            demo - dt.timedelta(days=MAX_IMAGE_AGE_DAYS),
+            demo,
+            2.0,
+        )
+        is ConsistencyStatus.on_track
+    )
+    assert (
+        evaluate_consistency(
+            expected_at_2,
+            demo - dt.timedelta(days=MAX_IMAGE_AGE_DAYS + 1),
+            demo,
+            2.0,
+        )
+        is ConsistencyStatus.not_enough_data
+    )
+    # Observation after demo_date
+    assert (
+        evaluate_consistency(expected_at_2, demo + dt.timedelta(days=1), demo, 2.0)
+        is ConsistencyStatus.not_enough_data
+    )
+    # Exact LAI boundary: below MIN_LAI_FOR_CHECK is not_enough_data, at it is checked
+    assert (
+        evaluate_consistency(0.1, demo, demo, MIN_LAI_FOR_CHECK - 0.01)
+        is ConsistencyStatus.not_enough_data
+    )
+    assert (
+        evaluate_consistency(expected_at_min_lai, demo, demo, MIN_LAI_FOR_CHECK)
+        is ConsistencyStatus.on_track
+    )
+    # Exact NDVI margin boundary: at expected - margin is on_track, just below is behind_model
+    threshold = expected_at_2 - BEHIND_MODEL_NDVI_MARGIN
+    assert (
+        evaluate_consistency(threshold, demo, demo, 2.0) is ConsistencyStatus.on_track
+    )
+    assert (
+        evaluate_consistency(threshold - 1e-4, demo, demo, 2.0)
+        is ConsistencyStatus.behind_model
+    )

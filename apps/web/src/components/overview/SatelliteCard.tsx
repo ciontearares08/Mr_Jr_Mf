@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import StaleBadge from "@/components/StaleBadge";
 import { Spinner } from "@/components/ui/spinner";
 import { formatMoment } from "@/lib/format";
 import { cn } from "cn";
@@ -239,7 +240,19 @@ function SatelliteBody({
     );
   }
 
-  const status = consistencyStatus(overviewSatellite);
+  const status = overviewSatellite
+    ? consistencyStatus(overviewSatellite)
+    : null;
+  const checkedDate = overviewSatellite?.observed_on ?? null;
+  const checkCaption =
+    checkedDate && checkedDate !== newest.date
+      ? `Checked against ${formatDate(checkedDate)}`
+      : "Check against the simulation";
+  const staleNote =
+    overviewSatellite?.stale && checkedDate
+      ? " The latest clear image is more than 21 days old."
+      : "";
+
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between gap-4">
@@ -247,12 +260,15 @@ function SatelliteBody({
           <p className="text-sm text-muted-foreground">Newest clear image</p>
           <p className="font-medium">{formatDate(newest.date)}</p>
         </div>
-        <div className="flex flex-col items-end gap-1">
-          <ConsistencyBadge status={status} />
-          <p className="text-xs text-muted-foreground">
-            Check against the simulation
-          </p>
-        </div>
+        {status && (
+          <div className="flex flex-col items-end gap-1">
+            <div className="flex items-center gap-1.5">
+              <ConsistencyBadge status={status} />
+              {overviewSatellite?.stale && <StaleBadge />}
+            </div>
+            <p className="text-xs text-muted-foreground">{checkCaption}</p>
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -271,7 +287,8 @@ function SatelliteBody({
       </div>
 
       <p className="text-xs text-muted-foreground">
-        {CONSISTENCY_BADGES[status].note} Means over the field from Sentinel-2.
+        {status && `${CONSISTENCY_BADGES[status].note}${staleNote} `}
+        Means over the field from Sentinel-2.
         {data.updated_at && ` Last updated ${formatMoment(data.updated_at)}.`}
       </p>
       {downloadNote}

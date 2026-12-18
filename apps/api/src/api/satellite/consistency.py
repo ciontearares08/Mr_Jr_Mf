@@ -93,6 +93,10 @@ def field_image_bounds(field: Field) -> list[tuple[float, float]]:
     return [(miny, minx), (maxy, maxx)]
 
 
+def _date_as_utc(day: dt.date) -> dt.datetime:
+    return dt.datetime.combine(day, dt.time.min, tzinfo=dt.UTC)
+
+
 def satellite_overview(
     db: Session,
     field: Field,
@@ -106,14 +110,16 @@ def satellite_overview(
     """
     first_day = season_start(field)
 
-    checked_query = select(func.max(SatelliteObservation.fetched_at)).where(
+    latest_date_query = select(func.max(SatelliteObservation.date)).where(
         SatelliteObservation.field_id == field.id,
         SatelliteObservation.date <= demo_date,
     )
     if first_day is not None:
-        checked_query = checked_query.where(SatelliteObservation.date >= first_day)
-    last_checked = db.scalar(checked_query)
-    if last_checked is None:
+        latest_date_query = latest_date_query.where(
+            SatelliteObservation.date >= first_day
+        )
+    latest_obs_date = db.scalar(latest_date_query)
+    if latest_obs_date is None:
         return None
 
     clear_query = (
@@ -136,7 +142,7 @@ def satellite_overview(
 
     if latest_clear is None or latest_clear.ndvi is None:
         return Satellite(
-            updated_at=last_checked,
+            updated_at=_date_as_utc(latest_obs_date),
             stale=True,
             observed_on=None,
             mean_ndvi=None,
@@ -161,14 +167,15 @@ def satellite_overview(
     )
 
     return Satellite(
-        updated_at=latest_clear.fetched_at,
+        updated_at=_date_as_utc(observed_on),
         stale=stale,
         observed_on=observed_on,
         mean_ndvi=mean_ndvi,
         consistency=consistency,
         weakest_area=None,
         legend=legend,
-        ndvi_image_url=f"/fields/{field.id}/satellite/ndvi-map?date={observed_on.isoformat()}",
+        # None until the per-pixel NDVI image route (PR #121) lands on main
+        ndvi_image_url=None,
         true_color_image_url=None,
         image_bounds=bounds,
     )

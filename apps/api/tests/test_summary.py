@@ -1,8 +1,10 @@
+import datetime as dt
+
 from api.alerts.texts import field_summary
 from api.routers.stubs import stub_overview
 from api.summary.checks import problems, sentences, tidy, unsupported_numbers
 from api.summary.facts import key_points
-from api.summary.prompt import summary_facts, user_message
+from api.summary.prompt import ndvi_label, summary_facts, user_message
 
 
 def facts() -> dict:
@@ -134,8 +136,23 @@ def test_stale_satellite_only_does_not_claim_weather_is_old() -> None:
     for part in (overview.stage, overview.alerts, overview.weather):
         part.stale = False
     overview.satellite.stale = True
+    overview.satellite.observed_on = dt.date(2025, 5, 16)
+    overview.satellite.updated_at = dt.datetime(2025, 5, 16, 0, 0, tzinfo=dt.UTC)
     overview.satellite.consistency = "not_enough_data"
+
+    facts_dict = summary_facts(overview)
+    assert facts_dict["satellite"]["compared_with_forecast"] == (
+        "not enough clear images to compare"
+    )
+    assert problems(field_summary(overview), facts_dict) == []
 
     points = " ".join(key_points(overview)).lower()
     assert "satellite" in points
+    assert "30 days old" in points
     assert "weather data" not in points
+
+
+def test_ndvi_label_includes_upper_bound() -> None:
+    overview = stub_overview()
+
+    assert ndvi_label(overview, 1.0) == "Very dense"

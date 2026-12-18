@@ -101,7 +101,7 @@ def field_summary(overview: Overview) -> str:
     else:
         sentences.append("There are no open alerts.")
 
-    satellite = getattr(overview, "satellite", None)
+    satellite = overview.satellite
     if (
         satellite is not None
         and satellite.consistency == ConsistencyStatus.behind_model
