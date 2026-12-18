@@ -1,4 +1,3 @@
-import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -10,21 +9,14 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import StaleBadge from "@/components/StaleBadge";
 import { Spinner } from "@/components/ui/spinner";
+import type { SatelliteLoaded } from "@/hooks/useSatellite";
 import { formatMoment } from "@/lib/format";
 import { cn } from "cn";
 import {
-  getSatellite,
   type ConsistencyStatus,
   type OverviewSatellite,
   type SatelliteObservation,
-  type SatelliteSeries,
 } from "@/services/fieldData";
-import { ApiError, DEMO_DATE_CHANGED } from "@/services/fields";
-
-/* While complete is false, or after a network or server error, load again
-  after this long, at most MAX_RETRIES times */
-const RETRY_MS = 15_000;
-const MAX_RETRIES = 4;
 
 // The four indices, with the meaning from the help page (S3-17)
 const INDICES: {
@@ -91,6 +83,7 @@ function consistencyStatus(
   overviewSatellite: OverviewSatellite | null | undefined,
 ): ConsistencyStatus {
   const status = overviewSatellite?.consistency;
+  // hasOwnProperty, so a name like "constructor" is not taken as a status
   return status &&
     Object.prototype.hasOwnProperty.call(CONSISTENCY_BADGES, status)
     ? status
@@ -113,87 +106,14 @@ function ConsistencyBadge({ status }: { status: ConsistencyStatus }) {
   );
 }
 
-type Loaded = {
-  // The field the answer is for, so another field never shows it
-  fieldId: string;
-  data?: SatelliteSeries;
-  // Set when the last load failed; data, if any, is the last good answer
-  error?: string;
-  // True while the card loads again because complete was false or a load
-  // failed with a network or server error
-  waiting: boolean;
-};
-
-/* Load the field's satellite series on its own, so a slow first download
-  never holds up the rest of the overview. Loads again when the demo date
-  moves, and every RETRY_MS while complete is false, at most MAX_RETRIES
-  times. A failed load with a network or server error also loads again. */
-function useSatellite(fieldId: string | undefined): Loaded | null {
-  const [loaded, setLoaded] = useState<Loaded | null>(null);
-  const [reloads, setReloads] = useState(0);
-  const retries = useRef(0);
-
-  useEffect(() => {
-    retries.current = 0;
-  }, [fieldId]);
-
-  useEffect(() => {
-    const reload = () => {
-      retries.current = 0;
-      // Show the spinner, so images after the new demo date never show
-      setLoaded(null);
-      setReloads((n) => n + 1);
-    };
-    window.addEventListener(DEMO_DATE_CHANGED, reload);
-    return () => window.removeEventListener(DEMO_DATE_CHANGED, reload);
-  }, []);
-
-  useEffect(() => {
-    if (!fieldId) return;
-    let active = true;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    const loadAgain = () => {
-      retries.current += 1;
-      setReloads((n) => n + 1);
-    };
-
-    getSatellite(fieldId)
-      .then((data) => {
-        if (!active) return;
-        const waiting = !data.complete && retries.current < MAX_RETRIES;
-        setLoaded({ fieldId, data, waiting });
-        if (waiting) retry = setTimeout(loadAgain, RETRY_MS);
-      })
-      .catch((err: unknown) => {
-        if (!active) return;
-        const error = err instanceof Error ? err.message : "";
-        // A network or server error can pass, a 4xx answer will not
-        const lasting = err instanceof ApiError && err.status < 500;
-        const waiting = !lasting && retries.current < MAX_RETRIES;
-        // Keeps the last good answer on screen
-        setLoaded((previous) =>
-          previous?.fieldId === fieldId
-            ? { ...previous, error, waiting }
-            : { fieldId, error, waiting },
-        );
-        if (waiting) retry = setTimeout(loadAgain, RETRY_MS);
-      });
-
-    return () => {
-      active = false;
-      clearTimeout(retry);
-    };
-  }, [fieldId, reloads]);
-
-  return loaded !== null && loaded.fieldId === fieldId ? loaded : null;
-}
-
 function SatelliteBody({
   loaded,
+  selectedDate,
   overviewSatellite,
 }: {
-  loaded: Loaded | null;
-  overviewSatellite?: OverviewSatellite | null;
+  loaded: SatelliteLoaded | null;
+  selectedDate: string | null;
+  overviewSatellite: OverviewSatellite | null;
 }) {
   if (loaded === null) {
     return (
@@ -217,6 +137,12 @@ function SatelliteBody({
   if (!data) return errorLine;
 
   const newest = data.observations[data.observations.length - 1];
+  const shown =
+    (selectedDate
+      ? data.observations.find((o) => o.date === selectedDate)
+      : undefined) ?? newest;
+  const isNewest = Boolean(shown && newest && shown.date === newest.date);
+
   // While a failed load is tried again, the error line says so instead
   const downloading = waiting && error === undefined;
   const downloadNote = !data.complete && (
@@ -230,7 +156,7 @@ function SatelliteBody({
     </p>
   );
 
-  if (!newest) {
+  if (!shown) {
     return (
       <div className="space-y-3">
         <p className="text-sm text-muted-foreground">No satellite image yet.</p>
@@ -240,12 +166,13 @@ function SatelliteBody({
     );
   }
 
-  const status = overviewSatellite
-    ? consistencyStatus(overviewSatellite)
-    : null;
+  // The overview checks only the newest clear image, so an older date that
+  // the user picked on the map timeline shows no check.
+  const status =
+    overviewSatellite && isNewest ? consistencyStatus(overviewSatellite) : null;
   const checkedDate = overviewSatellite?.observed_on ?? null;
   const checkCaption =
-    checkedDate && checkedDate !== newest.date
+    checkedDate && checkedDate !== shown.date
       ? `Checked against ${formatDate(checkedDate)}`
       : "Check against the simulation";
   const staleNote =
@@ -257,8 +184,15 @@ function SatelliteBody({
     <div className="space-y-5">
       <div className="flex items-center justify-between gap-4">
         <div>
-          <p className="text-sm text-muted-foreground">Newest clear image</p>
-          <p className="font-medium">{formatDate(newest.date)}</p>
+          <p className="text-sm text-muted-foreground">Clear image</p>
+          <div className="flex items-center gap-2">
+            <p className="font-medium">{formatDate(shown.date)}</p>
+            {isNewest && (
+              <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+                Newest
+              </span>
+            )}
+          </div>
         </div>
         {status && (
           <div className="flex flex-col items-end gap-1">
@@ -273,11 +207,11 @@ function SatelliteBody({
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {INDICES.map(({ key, name, meaning }) => {
-          const value = newest[key];
+          const value = shown[key];
           return (
             <div key={key} className="rounded-lg bg-muted/50 p-3">
               <p className="text-sm text-muted-foreground">{name}</p>
-              <p className="text-lg font-semibold">
+              <p className="text-lg font-semibold tabular-nums">
                 {value === null ? "No value" : value.toFixed(2)}
               </p>
               <p className="mt-1 text-xs text-muted-foreground">{meaning}</p>
@@ -298,14 +232,14 @@ function SatelliteBody({
 }
 
 export default function SatelliteCard({
-  fieldId,
-  overviewSatellite,
+  loaded,
+  selectedDate,
+  overviewSatellite = null,
 }: {
-  fieldId: string | undefined;
+  loaded: SatelliteLoaded | null;
+  selectedDate: string | null;
   overviewSatellite?: OverviewSatellite | null;
 }) {
-  const loaded = useSatellite(fieldId);
-
   return (
     <Card className="h-full">
       <CardHeader>
@@ -318,7 +252,11 @@ export default function SatelliteCard({
       </CardHeader>
 
       <CardContent>
-        <SatelliteBody loaded={loaded} overviewSatellite={overviewSatellite} />
+        <SatelliteBody
+          loaded={loaded}
+          selectedDate={selectedDate}
+          overviewSatellite={overviewSatellite}
+        />
       </CardContent>
     </Card>
   );

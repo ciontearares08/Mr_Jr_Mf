@@ -37,6 +37,7 @@ TOKEN_URL = (
     "/auth/realms/CDSE/protocol/openid-connect/token"
 )
 STATISTICS_URL = "https://sh.dataspace.copernicus.eu/statistics/v1"
+PROCESS_URL = "https://sh.dataspace.copernicus.eu/api/v1/process"
 
 logger = logging.getLogger(__name__)
 
@@ -47,11 +48,43 @@ ENABLED = bool(CLIENT_ID and CLIENT_SECRET)
 # B5, B8A and B11 are 20 m bands, so the means are taken on a 20 m grid. B4 and
 # B8 (10 m) are resampled to it.
 RESOLUTION_M = 20
+# B4 and B8 are native 10 m bands used for per-pixel NDVI maps.
+NDVI_RESOLUTION_M = 10
+NDVI_UPSAMPLE_FACTOR = 4
+NDVI_MIN_LONG_SIDE_PX = 64
+NDVI_MAX_LONG_SIDE_PX = 1024
+NDVI_MIN_SHORT_SIDE_PX = 16
+NDVI_RENDER_VERSION = "v2"
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+# Earth-to-straw-to-leaf-to-forest NDVI color ramp shared between the Process
+# API evalscript and the web client's legend and fallback polygon fill.
+NDVI_RAMP: tuple[tuple[float, str], ...] = (
+    (-0.20, "#5f6f7a"),
+    (0.00, "#7f5f3f"),
+    (0.10, "#9c7a4f"),
+    (0.20, "#bfa064"),
+    (0.30, "#d4c27a"),
+    (0.40, "#b9c46a"),
+    (0.50, "#8fb35a"),
+    (0.60, "#62994a"),
+    (0.70, "#3f833f"),
+    (0.80, "#276b35"),
+    (0.90, "#15532a"),
+    (1.00, "#0b3d1f"),
+)
+
 # WGS84 / UTM zone 32N covers all of Denmark except Bornholm, where the error
 # of one zone off is small next to a 20 m pixel.
 UTM_CRS = "EPSG:32632"
 UTM_CRS_URL = "http://www.opengis.net/def/crs/EPSG/0/32632"
 _TO_UTM = Transformer.from_crs("EPSG:4326", UTM_CRS, always_xy=True)
+
+# Web Mercator matches Leaflet's ImageOverlay projection, avoiding the meridian
+# convergence rotation that a UTM raster would have on a Mercator basemap.
+MERCATOR_CRS = "EPSG:3857"
+MERCATOR_CRS_URL = "http://www.opengis.net/def/crs/EPSG/0/3857"
+_TO_MERCATOR = Transformer.from_crs("EPSG:4326", MERCATOR_CRS, always_xy=True)
 
 # The share of the field that must be free of clouds for a date to count.
 # SCL misses some thin cloud and cloud edges, so a mostly cloudy date gives
@@ -122,6 +155,132 @@ def to_utm(polygon: Polygon) -> Polygon:
     """The WGS84 (lon, lat) polygon in UTM zone 32N meters."""
     # interleaved=False hands pyproj the x and the y coordinates as two arrays
     return shapely.transform(polygon, _TO_UTM.transform, interleaved=False)
+
+
+def to_mercator(polygon: Polygon) -> Polygon:
+    """The WGS84 (lon, lat) polygon in Web Mercator (EPSG:3857)."""
+    return shapely.transform(polygon, _TO_MERCATOR.transform, interleaved=False)
+
+
+def ndvi_image_size(polygon: Polygon) -> tuple[int, int]:
+    """Output (width, height) in pixels for a 3857 NDVI PNG of the polygon.
+
+    Uses the UTM ground extent to pick a crisp resolution (4x the native 10 m
+    pixel count, clamped to 64..1024 px on the long side) and preserves the
+    EPSG:3857 bounding-box aspect ratio so pixels stay square on Leaflet.
+    """
+    utm_min_x, utm_min_y, utm_max_x, utm_max_y = to_utm(polygon).bounds
+    native_long = max(
+        1,
+        math.ceil((utm_max_x - utm_min_x) / NDVI_RESOLUTION_M),
+        math.ceil((utm_max_y - utm_min_y) / NDVI_RESOLUTION_M),
+    )
+    long_side = max(
+        NDVI_MIN_LONG_SIDE_PX,
+        min(NDVI_MAX_LONG_SIDE_PX, native_long * NDVI_UPSAMPLE_FACTOR),
+    )
+    merc_min_x, merc_min_y, merc_max_x, merc_max_y = to_mercator(polygon).bounds
+    merc_w = max(1e-6, merc_max_x - merc_min_x)
+    merc_h = max(1e-6, merc_max_y - merc_min_y)
+    if merc_w >= merc_h:
+        width = long_side
+        height = max(NDVI_MIN_SHORT_SIDE_PX, round(long_side * (merc_h / merc_w)))
+    else:
+        height = long_side
+        width = max(NDVI_MIN_SHORT_SIDE_PX, round(long_side * (merc_w / merc_h)))
+    return width, height
+
+
+def _hex_to_unit_rgb(color: str) -> str:
+    hex_digits = color.lstrip("#")
+    r = int(hex_digits[0:2], 16) / 255
+    g = int(hex_digits[2:4], 16) / 255
+    b = int(hex_digits[4:6], 16) / 255
+    return f"[{r:.4f}, {g:.4f}, {b:.4f}]"
+
+
+def ndvi_evalscript() -> str:
+    """Process API v3 evalscript returning a colored RGBA NDVI image.
+
+    Reads B04/B08 from the bilinear-upsampled `bands` input for smooth natural
+    gradients and SCL/dataMask from the nearest-neighbor `mask` input so
+    categorical cloud classes are never blended.
+    """
+    stops = ", ".join(f"{value:.2f}" for value, _ in NDVI_RAMP)
+    colors = ", ".join(_hex_to_unit_rgb(color) for _, color in NDVI_RAMP)
+    return f"""//VERSION=3
+const MASKED = [0, 1, 3, 8, 9, 10, 11];
+const STOPS = [{stops}];
+const COLORS = [{colors}];
+
+function setup() {{
+  return {{
+    input: [
+      {{ datasource: "bands", bands: ["B04", "B08"] }},
+      {{ datasource: "mask", bands: ["SCL", "dataMask"] }},
+    ],
+    output: {{ bands: 4, sampleType: "AUTO" }},
+  }};
+}}
+
+function evaluatePixel(samples) {{
+  const b = samples.bands[0];
+  const m = samples.mask[0];
+  if (!b || !m || m.dataMask !== 1 || MASKED.indexOf(m.SCL) !== -1) {{
+    return [0, 0, 0, 0];
+  }}
+  const denom = b.B08 + b.B04;
+  if (denom <= 0) {{
+    return [0, 0, 0, 0];
+  }}
+  const ndvi = (b.B08 - b.B04) / denom;
+  const rgb = colorBlend(ndvi, STOPS, COLORS);
+  return [rgb[0], rgb[1], rgb[2], 1];
+}}
+"""
+
+
+def ndvi_process_request(polygon: Polygon, day: dt.date) -> tuple[dict, int, int]:
+    """Build the Process API request body and (width, height) for one day."""
+    polygon_mercator = to_mercator(polygon)
+    width, height = ndvi_image_size(polygon)
+    next_day = day + dt.timedelta(days=1)
+    data_filter = {
+        "timeRange": {
+            "from": f"{day.isoformat()}T00:00:00Z",
+            "to": f"{next_day.isoformat()}T00:00:00Z",
+        },
+        "mosaickingOrder": "leastCC",
+    }
+    body = {
+        "input": {
+            "bounds": {
+                "geometry": mapping(polygon_mercator),
+                "properties": {"crs": MERCATOR_CRS_URL},
+            },
+            "data": [
+                {
+                    "id": "bands",
+                    "type": "sentinel-2-l2a",
+                    "dataFilter": data_filter,
+                    "processing": {"upsampling": "BILINEAR"},
+                },
+                {
+                    "id": "mask",
+                    "type": "sentinel-2-l2a",
+                    "dataFilter": data_filter,
+                    "processing": {"upsampling": "NEAREST"},
+                },
+            ],
+        },
+        "output": {
+            "width": width,
+            "height": height,
+            "responses": [{"identifier": "default", "format": {"type": "image/png"}}],
+        },
+        "evalscript": ndvi_evalscript(),
+    }
+    return body, width, height
 
 
 # The largest pixel grid that field_pixels builds: 250,000 pixels of 20 m are
@@ -304,6 +463,46 @@ def fetch_band_means(
             raise SentinelError(
                 f"Unexpected Statistical API response: {error!r}"
             ) from error
+    finally:
+        if owns_client:
+            client.close()
+
+
+def fetch_ndvi_png(
+    polygon: Polygon,
+    day: dt.date,
+    client: httpx.Client | None = None,
+) -> tuple[bytes, int, int]:
+    """Download a per-pixel NDVI PNG for one clear date, clipped to polygon.
+
+    polygon is the field in WGS84 (lon, lat). Returns (png_bytes, width, height).
+    Raises SentinelError or httpx.HTTPError when the request fails.
+    """
+    owns_client = client is None
+    client = client or httpx.Client()
+    try:
+        request_body, width, height = ndvi_process_request(polygon, day)
+        for attempt in range(2):
+            response = client.post(
+                PROCESS_URL,
+                json=request_body,
+                headers={
+                    "Authorization": f"Bearer {_token.get(client)}",
+                    "Accept": "image/png",
+                },
+                timeout=REQUEST_TIMEOUT_SECONDS,
+            )
+            if response.status_code != 401 or attempt == 1:
+                break
+            _token.clear()
+        if response.status_code != 200:
+            raise SentinelError(
+                f"Process API answered {response.status_code}: {response.text[:300]}"
+            )
+        content = response.content
+        if not content.startswith(PNG_MAGIC):
+            raise SentinelError("Process API did not return a PNG image")
+        return content, width, height
     finally:
         if owns_client:
             client.close()

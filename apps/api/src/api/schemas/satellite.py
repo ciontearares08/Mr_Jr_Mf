@@ -15,6 +15,13 @@ class SatelliteObservationRead(BaseModel):
     )
 
 
+class NdviRampStop(BaseModel):
+    """One stop of the NDVI color ramp shared between API rasters and UI."""
+
+    value: float
+    color: str
+
+
 class SatelliteSeries(BaseModel):
     updated_at: datetime.datetime | None = Field(
         default=None,
@@ -33,4 +40,10 @@ class SatelliteSeries(BaseModel):
     )
     check: None = Field(
         default=None, description="The check against the simulation, from S6-38"
+    )
+    ndvi_map_available: bool = Field(
+        description="True when per-pixel Sentinel-2 NDVI PNG maps can be downloaded"
+    )
+    ndvi_ramp: list[NdviRampStop] = Field(
+        description="Ordered NDVI color ramp stops used for the map and legend"
     )
