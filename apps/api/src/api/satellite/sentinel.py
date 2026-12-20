@@ -359,8 +359,14 @@ def parse_statistics(body: dict, pixels: int) -> list[BandMeans]:
     Raising here would fail the whole range each time, so one day that always
     fails would stop every later day of the field. The day is not asked again.
     """
-    if body.get("status") not in (None, "OK"):
+    # PARTIAL means some days have an error, which the loop below leaves out
+    if body.get("status") not in (None, "OK", "PARTIAL"):
         raise SentinelError(f"Statistical API status {body.get('status')!r}")
+    # If every day failed, the range is not marked as checked, so it is asked
+    # again after the wait instead of being left out for good
+    data = body.get("data") or []
+    if body.get("status") == "PARTIAL" and all("error" in i for i in data):
+        raise SentinelError("Statistical API status 'PARTIAL': every day failed")
     result = []
     for interval in body.get("data", []):
         if "error" in interval:

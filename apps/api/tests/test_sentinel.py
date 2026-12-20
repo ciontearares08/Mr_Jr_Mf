@@ -93,12 +93,32 @@ def test_a_failed_day_is_left_out_and_the_other_days_are_kept() -> None:
         "data": [
             {"interval": {"from": "2026-05-04T00:00:00Z"}, "error": "x"},
             interval("2026-05-06", CLEAR_MEANS),
-        ]
+        ],
+        # What the Statistical API answers when some days have an error
+        "status": "PARTIAL",
     }
 
     means = sentinel.parse_statistics(body, PIXELS)
 
     assert [m.date for m in means] == [dt.date(2026, 5, 6)]
+
+
+def test_a_partial_answer_where_every_day_failed_raises() -> None:
+    # Otherwise the whole range would be marked as checked with no day
+    body = {
+        "data": [{"interval": {"from": "2026-05-04T00:00:00Z"}, "error": "x"}],
+        "status": "PARTIAL",
+    }
+
+    with pytest.raises(SentinelError, match="PARTIAL"):
+        sentinel.parse_statistics(body, PIXELS)
+
+
+def test_a_failed_response_raises() -> None:
+    body = {"data": [], "status": "FAILED"}
+
+    with pytest.raises(SentinelError, match="FAILED"):
+        sentinel.parse_statistics(body, PIXELS)
 
 
 def test_date_ranges_cover_every_day_once() -> None:
