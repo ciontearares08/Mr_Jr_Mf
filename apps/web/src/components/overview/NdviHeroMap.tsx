@@ -133,11 +133,11 @@ const LEGEND_TICKS: { value: number; label: string }[] = [
 const ESRI_SATELLITE_URL =
   "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
 const ESRI_ATTRIBUTION = "Tiles &copy; Esri";
-const CARTO_LIGHT_URL =
-  "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png";
-const CARTO_DARK_URL =
-  "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
-const CARTO_ATTRIBUTION = "&copy; OpenStreetMap &copy; CARTO";
+/* The same tiles as FieldMap. CARTO tiles need an API key now, and the
+  site's Content-Security-Policy only allows images from these two hosts. */
+const OSM_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+const OSM_ATTRIBUTION =
+  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 
 function loadPrefs(): MapPrefs {
   try {
@@ -382,12 +382,13 @@ function useNdviRaster(
   };
 }
 
-function TimelineScrubber({
+export function TimelineScrubber({
   observations,
   selectedDate,
   onSelectDate,
   ramp,
   complete,
+  waiting,
   reducedMotion,
   playing,
   onPlayingChange: setPlaying,
@@ -399,6 +400,9 @@ function TimelineScrubber({
   onSelectDate: (date: string) => void;
   ramp: readonly NdviRampStop[];
   complete: boolean;
+  /* True while useSatellite still loads again. After its last try the
+    spinner would never stop, so the note says to reload instead. */
+  waiting: boolean;
   reducedMotion: boolean;
   /* Owned by NdviHeroMap, so the desktop and the mobile scrubber (both
     mounted, one hidden by CSS) show and control the same playback. */
@@ -590,8 +594,14 @@ function TimelineScrubber({
             isCard ? "text-muted-foreground" : "text-white/75",
           )}
         >
-          <Spinner className={cn("size-3.5", !isCard && "text-white")} />
-          <span>More images downloading</span>
+          {waiting && (
+            <Spinner className={cn("size-3.5", !isCard && "text-white")} />
+          )}
+          <span>
+            {waiting
+              ? "More images downloading"
+              : "Some images not downloaded. Reload later"}
+          </span>
         </div>
       )}
     </div>
@@ -857,13 +867,9 @@ export default function NdviHeroMap({
   const { rings, roundedRings, outerRing, bounds, maxBounds } = geometry;
 
   const tileUrl =
-    prefs.basemap === "satellite"
-      ? ESRI_SATELLITE_URL
-      : isDark
-        ? CARTO_DARK_URL
-        : CARTO_LIGHT_URL;
+    prefs.basemap === "satellite" ? ESRI_SATELLITE_URL : OSM_URL;
   const tileAttribution =
-    prefs.basemap === "satellite" ? ESRI_ATTRIBUTION : CARTO_ATTRIBUTION;
+    prefs.basemap === "satellite" ? ESRI_ATTRIBUTION : OSM_ATTRIBUTION;
 
   const fallbackColor = selected ? ndviColor(selected.ndvi, ramp) : "#276b35";
   const hasRaster = Boolean(raster.url);
@@ -894,7 +900,7 @@ export default function NdviHeroMap({
           className="h-full w-full"
         >
           <TileLayer
-            key={`${prefs.basemap}-${isDark}`}
+            key={prefs.basemap}
             url={tileUrl}
             attribution={tileAttribution}
             maxZoom={19}
@@ -1139,6 +1145,7 @@ export default function NdviHeroMap({
             onSelectDate={onSelectDate}
             ramp={ramp}
             complete={Boolean(loaded?.data?.complete)}
+            waiting={Boolean(loaded?.waiting)}
             reducedMotion={reducedMotion}
             playing={playing}
             onPlayingChange={setPlaying}
@@ -1156,6 +1163,7 @@ export default function NdviHeroMap({
           onSelectDate={onSelectDate}
           ramp={ramp}
           complete={Boolean(loaded?.data?.complete)}
+          waiting={Boolean(loaded?.waiting)}
           reducedMotion={reducedMotion}
           playing={playing}
           onPlayingChange={setPlaying}

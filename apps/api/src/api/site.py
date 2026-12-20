@@ -43,14 +43,16 @@ SECURITY_HEADERS = {
     # Cloud Run only serves https: the browser never tries http again
     "Strict-Transport-Security": "max-age=31536000",
     # What the page may load (S4-36 follow-up 12). Scripts only from this site,
-    # so injected script cannot run. Map tiles from OpenStreetMap. Styles also
+    # so injected script cannot run. Map tiles from OpenStreetMap and, for the
+    # satellite background of the NDVI map, from Esri. Styles also
     # inline, because Leaflet and the shadcn chart write <style> and style
     # attributes. No frames, plugins or forms to other sites.
     "Content-Security-Policy": (
         "default-src 'self'; "
         "script-src 'self'; "
         "style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' data: blob: https://tile.openstreetmap.org; "
+        "img-src 'self' data: blob: https://tile.openstreetmap.org "
+        "https://server.arcgisonline.com; "
         "font-src 'self' data:; "
         "connect-src 'self'; "
         "object-src 'none'; "
