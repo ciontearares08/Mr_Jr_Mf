@@ -82,4 +82,5 @@ def test_the_content_security_policy_allows_only_this_site_and_the_map_tiles(
 
     assert "script-src 'self';" in csp
     assert "https://tile.openstreetmap.org" in csp
+    assert "https://server.arcgisonline.com" in csp
     assert "frame-ancestors 'none'" in csp

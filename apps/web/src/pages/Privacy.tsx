@@ -134,15 +134,22 @@ export default function Privacy() {
               address, browser user-agent, and the map region you view.
             </li>
             <li>
+              <strong>Esri:</strong> when you choose the satellite background
+              on the NDVI map, your browser loads aerial images directly from{" "}
+              <code>server.arcgisonline.com</code>, which receives your IP
+              address, browser user-agent, and the map region you view.
+            </li>
+            <li>
               <strong>Danish Meteorological Institute (DMI):</strong> receives
               only coarse 10 km weather grid cell and station identifiers (no
               personal data).
             </li>
           </ul>
           <p className="text-muted-foreground">
-            Where any transfer outside the EEA occurs (such as Google OAuth or
-            OpenStreetMap tile requests to the UK), it relies on European
-            Commission adequacy decisions or Standard Contractual Clauses.
+            Where any transfer outside the EEA occurs (such as Google OAuth,
+            OpenStreetMap tile requests to the UK or Esri image requests to the
+            US), it relies on European Commission adequacy decisions or Standard
+            Contractual Clauses.
           </p>
         </CardContent>
       </Card>
