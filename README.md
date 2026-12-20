@@ -20,6 +20,7 @@ The frontend uses these main libraries for its work:
 - React Router - Used for page routing
 - Leaflet + Geoman - Used for the field map and drawing field boundaries
 - Recharts - Used for charts
+- Vitest + Testing Library - Used for the frontend tests
 
 ## API
 This is where the backend lives
@@ -30,12 +31,12 @@ The backend uses these main libraries for its work:
 - Pydantic - Used for defining API requests and data returned
 - Alembic - Used to create migrations for the models defined with SQLAlchemy
 - GeoAlchemy2, Shapely, pyproj - Used for field boundaries and mapping fields to DMI grid cells
-- httpx - Used to download weather data from DMI
+- httpx - Used to download weather data from DMI and Sentinel-2 data from Copernicus
 
 ## Sim
 This is where the APSIM simulation service lives
 
-It has a `GET /sim/health` route and the `run_season()` function. `run_season()` runs the APSIM wheat model in `models/wheat.apsimx` and returns one row per day of the season. The HTTP endpoint for simulations comes in S3-04. It calls APSIM's own `Models` program directly, so apsimNGpy is not used.
+It has `GET /sim/health`, `GET /sim/model-info` and `POST /sim/simulate`, which runs the APSIM wheat model in `models/wheat.apsimx` and returns one row per day of the season. It calls APSIM's own `Models` program directly, so apsimNGpy is not used.
 APSIM is installed in the APSIM Simulation devcontainer.
 
 ## Database
@@ -92,8 +93,10 @@ The app runs on Google Cloud in `europe-north1` (Finland), chosen in S3-07. The 
 | Site | Cloud Run service `agri-api`: FastAPI serves the React app, and the API under `/api/` | Everyone: this is the link to share |
 | Worker | Cloud Run worker pool `agri-worker`, one instance | Nobody: it has no address |
 | Sim | Cloud Run service `agri-sim`, 2 CPUs and 2 GiB | Only the worker's service account, over internal VPC ingress (`--ingress=internal`) |
+| LLM | Cloud Run service `agri-llm`, the health summary model (see [Health summary LLM](#health-summary-llm)) | Only the worker's service account, over internal VPC ingress (`--ingress=internal`) |
 | Database | Cloud SQL `agri-db`, PostgreSQL 17 with PostGIS | Only Cloud Run, through the Cloud SQL socket |
 | Migrations | Cloud Run job `agri-migrate`, runs `alembic upgrade head` | Runs on every deploy |
+| App database user | Cloud Run job `agri-db-user`, keeps the rights of `agri_app` up to date | Runs on every deploy, after the migrations |
 | Demo seed | Cloud Run job `agri-seed`, runs `python -m api.db.demo_seed` | Runs when you run `seed.sh` |
 
 The browser only talks to `agri-api`. It gets the React app and calls the API at `/api/...` on the same address, so the refresh cookie works. The browser would not send the cookie between two different `run.app` addresses.
@@ -142,6 +145,8 @@ The automatic deploy skips step 6 of `deploy.sh`, because the deployer may not c
 
 The checks also scan for known vulnerabilities (NFR-19): `pip-audit` for the API and sim packages, `npm audit` for the web app, and Trivy for the API and sim images. They fail on high or critical findings that have a fix, so a new finding also stops the deploy. Update the package if you can. If a finding must wait, accept it with a reason and the date: put an image finding in `.trivyignore`, and a Python finding as `--ignore-vuln ID` on the pip-audit line in `api.yml` or `sim.yml`.
 
+The sim check builds its image from the GitHub Actions cache, so the layer that installs the Debian updates can be older than a new Debian fix. Trivy then still finds the old package and the automatic deploy stops. Until the cache is refreshed, deploy by hand from Cloud Shell with `bash deploy/gcp/deploy.sh`: Cloud Build builds without that cache.
+
 ## Demo data
 
 Run `bash deploy/gcp/seed.sh` the day before a demo, never during it. The first time, it asks for the two demo passwords (at least 12 characters) and stores them in Secret Manager. It creates the presenter, the farmer and two fields, and queues their jobs. Wait until both jobs are `done`. The first job in each DMI cell downloads years of weather, so this takes several minutes.
@@ -150,7 +155,7 @@ The presenter is also the admin. The Admin link in the navbar opens `/admin`, wh
 
 ## Google sign-in
 
-"Sign in with Google" is off on the cloud until you turn it on once. It needs the API and web code of PRs #79 and #80.
+"Sign in with Google" is off on the cloud until you turn it on once.
 
 1. Run the script. It prints the redirect URI to enter in the Cloud console, explains where to make the OAuth client, then asks for its client ID and secret. It stores them in Secret Manager with a random key for the sign-in cookie:
    ```bash
@@ -199,7 +204,7 @@ gcloud run services describe agri-sim --region=europe-north1 --format='value(met
 curl -sS -o /dev/null -w '%{http_code}\n' https://AGRI-SIM-URL/sim/health
 ```
 
-The API health check answers `{"status":"ok"}`. The sim service reports `internal` ingress and rejects external requests with `404` at the network layer (even with a Google ID token), while `agri-worker` reaches it through Direct VPC Egress. Then open the app link, register, log in, and reload the page: you must stay logged in, or run `scripts/smoke.sh https://AGRI-API-URL/api` to verify a full simulation run.
+The API health check answers `{"status":"ok"}`. The sim service reports `internal` ingress and rejects external requests with `404` at the network layer (even with a Google ID token), while `agri-worker` reaches it through Direct VPC Egress. Then open the app link, register, log in, and reload the page: you must stay logged in, or run `scripts/smoke.sh https://AGRI-API-URL` to verify a full simulation run.
 
 ## Secrets
 
@@ -239,7 +244,7 @@ Locally, put the same two values in `.env` as `COPERNICUS_CLIENT_ID` and `COPERN
 
 ## Health summary LLM
 
-The summary at the top of the overview page (S6-13) can come from a small LLM. Without one, the page shows the template text. The team has not chosen the model yet. [RESULTS.md](apps/api/scripts/summary_bench/RESULTS.md) compares Qwen, LFM and Gemma.
+The summary at the top of the overview page (S6-13) can come from a small LLM. Without one, the page shows the template text. The team chose Qwen3.5 2B. [RESULTS.md](apps/api/scripts/summary_bench/RESULTS.md) compares it with LFM and Gemma.
 
 The page never waits for the LLM. It shows a stored LLM text for the same facts, or else the template, and it queues the new facts. The worker then asks the LLM and keeps the text only if it passes the checks in `api.summary.checks`.
 
@@ -262,7 +267,7 @@ Locally, put the GGUF files in `~/models`, set `SUMMARY_LLM_MODEL` and `LLM_MODE
 - Only the migrations connect to the database as `postgres`. The site, the worker and the demo seed connect as `agri_app`, which can read and write rows but cannot change tables, create users or install extensions. The `agri-db-user` job in `deploy.sh` keeps its rights up to date after each migration, and sends Postgres only a SCRAM hash of its password, never the password itself.
 - The base images are pinned by digest and uv by version, so a build always starts from the same files. Dependabot opens a pull request each month when a base image or a GitHub Action has a new version.
 - The database has no authorized networks, accepts only encrypted connections, and has deletion protection.
-- Every answer of the site has security headers (`nosniff`, no framing, HSTS), and no path outside the built web app can be read.
+- Every answer of the site has security headers (`nosniff`, no framing, HSTS, and a Content-Security-Policy: scripts only from the site, map images only from OpenStreetMap and Esri), and no path outside the built web app can be read.
 - The API allows no cross-site calls on the cloud, because `CORS_ORIGINS` is empty. `APP_ENV` is not set, so the dev-only database tools refuse to run.
 - The images never contain `.env` files, and the API and the sim run as a normal user, not root.
 
